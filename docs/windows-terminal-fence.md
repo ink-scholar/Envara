@@ -192,6 +192,36 @@ Envara 终端 ──wsl.exe──▶ Envara 专用发行版（关闭 Windows int
 
 **未验证**：用真实账户完整登录一次。需要确认短链接用的是手动回调（页面显示授权码），而不是只回到 localhost。如果是后者，需要把回调经通道转进命名空间。
 
+### 实测四：多环境并存与环境间隔离（2026-11-29，本机 Docker）
+
+这些都是 Linux 内核机制，与 WSL 无关，所以在本机 Docker（`--privileged`，内核 5.10.104-linuxkit arm64，Alpine 3.21）里验证。脚本在 `wsl-spike/docker/`：`Dockerfile`（测试用 arm64 Mihomo v1.19.32，sha256 `9dd862e2…`）、`envctl.sh`（环境的 up / exec / down）、`world.py`（外部世界和两条可区分的路由）、`multi-spike.sh`。WSL 内核（6.18）上还需要在 yyb 上复核一次。
+
+每个环境的组成：
+- 一个网络命名空间（lo + envtun0）、一个 Mihomo、一个中继，路由套接字在 `/run/envara/<env>/route.sock`（目录 700，属主 root）；
+- 一个独立 uid，家目录统一挂在 `/home/env`；
+- 一个常驻的“holder”进程，持有该环境的私有挂载命名空间：bind 挂载该环境自己的家目录和 `/tmp`；用 tmpfs 盖住 `/var/lib/envara`、`/run/envara` 和 `/dev/shm`；用 `hidepid=invisible` 重新挂载 `/proc`。
+
+每个终端用 `nsenter --net --mount` 加入这两个命名空间，再降为该环境的 uid。
+
+| 检查 | 结果 |
+|---|---|
+| a、b 各自的出口 | a 只经路由 A（10.9.0.1），b 只经路由 B（10.9.0.2） |
+| 2×40 并发请求，按来源统计 | A 路由 40/0，B 路由 0/40，无串流 |
+| UDP、直接 DNS、直连 IP | UDP 被拒，DNS 返回 fake-ip，直连 IP 也经路由；外部世界没有收到任何非 HTTP 报文 |
+| 第二个终端加入环境 a | 与第一个终端共享 `/tmp` 和网络，只能看到自己的进程 |
+| b 看 a 的家目录、`/tmp`、`/dev/shm`、`/var/lib/envara`、路由套接字 | 都看不到（b 的视图里全部为空） |
+| b 看 a 的进程、`/proc/1/root`、cgroup.procs | 只能看到自己的 3 个进程；`/proc/1` 不可见；cgroup.procs 读到 0 个 pid |
+| b 连接 a 的抽象 Unix 套接字 | 连不上（抽象套接字按网络命名空间隔离） |
+| b 用非特权用户命名空间重新挂 `/proc` | 拒绝；新建 PID 命名空间后只能看到自己的进程 |
+| b 新建用户 + 网络命名空间 | 只有 lo 等空接口，没有出口 |
+| b 用 `nsenter` 进 a 的网络命名空间 | Operation not permitted |
+| 关闭 a（`pkill -U <uid>`、停 holder、Mihomo、中继，删命名空间），之前起了 `nohup` 和 `setsid` 后台进程 | a 的进程 4 → 0；命名空间、Mihomo、中继、TUN 都清理干净；b 继续正常 |
+
+发现：
+- `/run/netns` 里的环境名称对其他环境可见（只是名称，不能进入）。产品里可以在环境的挂载命名空间里用 tmpfs 盖住它。
+- su-exec 按 passwd 设置 HOME，所以每个环境的账户都要以 `/home/env` 为家目录。
+- 清理按 uid 进行，`nohup` 和 `setsid` 起的进程也能清掉，所以一个 uid 只能属于一个环境。
+
 ### 落地需要的工作
 
 1. 发行版：随 Envara 提供一个最小 rootfs（带校验），首次使用时 `wsl --import` 为 Envara 专用发行版；关闭 interop 和 Windows PATH；卸载时注销。用户需要先装好 WSL2（首次需要管理员，可能要重启）。

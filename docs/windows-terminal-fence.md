@@ -226,7 +226,7 @@ Envara 终端 ──wsl.exe──▶ Envara 专用发行版（关闭 Windows int
 
 1. 发行版：随 Envara 提供一个最小 rootfs（带校验），首次使用时 `wsl --import` 为 Envara 专用发行版；关闭 interop 和 Windows PATH；卸载时注销。用户需要先装好 WSL2（首次需要管理员，可能要重启）。
 2. 命名空间管理：每个环境一个命名空间，启动或关闭终端时创建和清理；`/etc/netns/<ns>/resolv.conf` 指向 fake-ip；所有进程不继承代理变量。
-3. 路由：命名空间内的中继经 Unix 套接字和 wsl.exe stdio 通道（见实测二）接到该环境已有的认证路由（Mihomo 节点），不经过用户自己的代理客户端。通道需要逐流流控。
+3. 路由：命名空间内的中继经 Unix 套接字和 wsl.exe stdio 通道（见实测二）接到该环境已有的认证路由（Mihomo 节点），不经过用户自己的代理客户端。通道协议 `envara-wsl-channel/1`（逐流窗口、半关闭、违规即断开）已实现：主机端 `electron/wsl-channel.mjs`（`tests/wsl-channel.test.mjs`），发行版端 `native/wsl-agent`（Go，`go test` 加上通过 `docker run -i` stdio 的互通测试，均在本机 Docker 通过）。还没有在 wsl.exe 下运行，也还没有接入终端服务。
 4. 文件：用挂载命名空间只暴露该环境的家目录和用户显式选择的 Windows 文件夹（drvfs，`metadata`），不暴露 Windows 用户目录和 SSH 私钥；shell 不能以 root 运行。界面提示 Windows 文件夹较慢、Windows 侧改动不触发文件监听。
 4a. SSH：命名空间里的 OpenSSH 沿用 macOS 的 broker 模型（ProxyCommand / askpass 经通道交给主进程），凭据留在 Windows 主进程。
 5. 终端：Envara 终端通过 `wsl.exe -d <发行版> --` 启动命名空间内的 shell（node-pty 可以直接运行 wsl.exe）；Claude Code 安装在环境自己的家目录。

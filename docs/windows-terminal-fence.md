@@ -190,7 +190,9 @@ Envara 终端 ──wsl.exe──▶ Envara 专用发行版（关闭 Windows int
 
 产品上的含义：Envara 终端要能点击终端里的超链接（OSC 8 和普通 URL），并在该环境的浏览器里打开。用户登录后把页面显示的授权码粘贴回终端。
 
-**未验证**：用真实账户完整登录一次。需要确认短链接用的是手动回调（页面显示授权码），而不是只回到 localhost。如果是后者，需要把回调经通道转进命名空间。
+**回调方式已从代码确认（2026-11-29，未用真实账户登录）**：Claude 2.1.332 每次登录同时生成两个授权地址，`djs({...u,isManual:!0})` 用 `redirect_uri=https://platform.claude.com/oauth/code/callback`，`djs({...u,isManual:!1})` 用 `http://localhost:<port>/callback`。界面上显示的是前者，后者只交给浏览器打开；如果本地回调没有收到请求，就用手动地址换取 token（`useManualRedirect:!v`）。所以在环境浏览器里打开界面上的链接后，页面会显示授权码，粘贴回终端即可，不需要把 localhost 回调转进命名空间。界面显示的短链接（`claude.ai/oauth/authorize?z-…`）用 curl 解析时没有拿到 HTTP 跳转，推测由网页脚本展开，没有再深究。
+
+用 Windows 默认浏览器登录会把用户的真实 IP 和指纹关联到账户，违背隔离的目的，所以不做这项测试。真实账户的完整登录留到终端链接点击接入 Envara 环境浏览器之后，在 Windows 上一起验证。
 
 ### 实测四：多环境并存与环境间隔离（2026-11-29，本机 Docker）
 

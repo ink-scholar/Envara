@@ -1,7 +1,7 @@
 // node-pty (ConPTY) -> wsl.exe -> environment namespace -> unprivileged bash,
 // rendered by @xterm/headless. The route reaches Windows over wsl.exe stdio.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import fs from 'node:fs';
 
@@ -95,6 +95,12 @@ try {
   const urls = (text().replace(/\n/g, '').match(/https:\/\/[^\s]+/g) || []).filter(u => /oauth|authorize/.test(u));
   out('OAuth URL(s) on screen', urls.join('\n') || 'none');
   for (const u of urls) { try { const q = new URL(u).searchParams; out('redirect_uri on screen', q.get('redirect_uri')); } catch {} }
+  // Resolve the short link inside the environment (via the route), without signing in.
+  for (const u of new Set(urls.map(x => x.replace(/[^\w\-.~:/?#@!$&'()*+,;=%]+$/, '')))) {
+    const r = spawnSync(WSL, ['-d', DISTRO, '-u', 'root', '--', 'ip', 'netns', 'exec', 'envpty', 'curl', '-s', '-m', '20', '-o', '/dev/null', '-w', '%{http_code} %{redirect_url}', u], { encoding: 'utf8', windowsHide: true });
+    out(`short link ${u} resolves to`, (r.stdout || r.stderr || '').trim());
+    try { const loc = new URL(r.stdout.trim().split(' ')[1]); out('redirect_uri behind the short link', loc.searchParams.get('redirect_uri')); } catch {}
+  }
   // Terminal hyperlinks (OSC 8) carry the full URL behind the short label.
   const links = [...new Set([...raw.matchAll(/\x1b\]8;[^;]*;([^\x07\x1b]+)(?:\x07|\x1b\\)/g)].map(m => m[1]))].filter(u => /oauth/.test(u));
   for (const u of links) { try { const x = new URL(u); out('OSC 8 link', `${x.origin}${x.pathname} redirect_uri=${x.searchParams.get('redirect_uri')} code=${x.searchParams.get('code')}`); } catch { out('OSC 8 link (unparsed)', u.slice(0, 200)); } }

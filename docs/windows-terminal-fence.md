@@ -196,7 +196,7 @@ Envara 终端 ──wsl.exe──▶ Envara 专用发行版（关闭 Windows int
 
 ### 实测四：多环境并存与环境间隔离（2026-11-29，本机 Docker）
 
-这些都是 Linux 内核机制，与 WSL 无关，所以在本机 Docker（`--privileged`，内核 5.10.104-linuxkit arm64，Alpine 3.21）里验证。脚本在 `wsl-spike/docker/`：`Dockerfile`（测试用 arm64 Mihomo v1.19.32，sha256 `9dd862e2…`）、`envctl.sh`（环境的 up / exec / down）、`world.py`（外部世界和两条可区分的路由）、`multi-spike.sh`。WSL 内核（6.18）上还需要在 yyb 上复核一次。
+这些都是 Linux 内核机制，与 WSL 无关，所以在本机 Docker（`--privileged`，内核 5.10.104-linuxkit arm64，Alpine 3.21）里验证。脚本在 `wsl-spike/docker/`：`Dockerfile`（测试用 arm64 Mihomo v1.19.32，sha256 `9dd862e2…`）、`envctl.sh`（环境的 up / exec / down）、`world.py`（外部世界和两条可区分的路由）、`multi-spike.sh`。2026-11-29 已在 yyb 的 WSL 内核上复核，见本节末尾。
 
 每个环境的组成：
 - 一个网络命名空间（lo + envtun0）、一个 Mihomo、一个中继，路由套接字在 `/run/envara/<env>/route.sock`（目录 700，属主 root）；
@@ -224,11 +224,21 @@ Envara 终端 ──wsl.exe──▶ Envara 专用发行版（关闭 Windows int
 - su-exec 按 passwd 设置 HOME，所以每个环境的账户都要以 `/home/env` 为家目录。
 - 清理按 uid 进行，`nohup` 和 `setsid` 起的进程也能清掉，所以一个 uid 只能属于一个环境。
 
+**WSL 内核复核（2026-11-29，yyb）**：同一套脚本在 `EnvaraSpike3`（内核 6.18.58.1-microsoft-standard-WSL2 x64，Alpine，另装 procps、tcpdump、bind-tools）里以 root 运行，上表每一项结果都与 Docker 相同：路由 A 40/0、路由 B 0/40；外部世界收到 0 个非 HTTP 报文；b 看不到 a 的文件、进程和套接字；`nsenter` 被拒；关闭 a 后进程 4 → 0，b 仍正常。`/run/netns` 名称可见这一点也一样。
+
+**通道在 wsl.exe 下运行（2026-11-29，yyb）**：Windows 上的 Node 24.22.3 运行 `native/wsl-agent/tests/interop.mjs --wsl EnvaraSpike3 /opt/envara`，主机端 `electron/wsl-channel.mjs` 经 `wsl.exe -d … -u root -- sh -c …` 的 stdio 驱动 Go agent（linux/amd64 静态构建，sha256 `e7e4e756…`）。全部通过：
+- 5 MiB 来回一趟，内容一致，约 41 MB/s；
+- 一条流卡住时，另一条 7 ms 内回复；卡住的流积压约 233 KB 后不再收数据；
+- 20 条流并行全部正确；未知服务被拒；套接字权限 0600；
+- 主机关闭通道后 agent 以 0 退出并删除套接字；收到主机发来的 OPEN 时以 2 退出。
+
+另外发现：经 SSH 包装上传时，stdin 超过约 600 KB 会失败，agent 二进制（2.5 MB）要分块传，`wsl.exe` 也会把命令行交给发行版里的 shell 重新解析，所以参数里不能带 `$` 或引号。产品里由 Envara 自己把 agent 放进 rootfs，不受这两点影响，但用 `wsl.exe` 启动时同样要避免让参数经过 shell 展开。
+
 ### 落地需要的工作
 
 1. 发行版：随 Envara 提供一个最小 rootfs（带校验），首次使用时 `wsl --import` 为 Envara 专用发行版；关闭 interop 和 Windows PATH；卸载时注销。用户需要先装好 WSL2（首次需要管理员，可能要重启）。
 2. 命名空间管理：每个环境一个命名空间，启动或关闭终端时创建和清理；`/etc/netns/<ns>/resolv.conf` 指向 fake-ip；所有进程不继承代理变量。
-3. 路由：命名空间内的中继经 Unix 套接字和 wsl.exe stdio 通道（见实测二）接到该环境已有的认证路由（Mihomo 节点），不经过用户自己的代理客户端。通道协议 `envara-wsl-channel/1`（逐流窗口、半关闭、违规即断开）已实现：主机端 `electron/wsl-channel.mjs`（`tests/wsl-channel.test.mjs`），发行版端 `native/wsl-agent`（Go，`go test` 加上通过 `docker run -i` stdio 的互通测试，均在本机 Docker 通过）。还没有在 wsl.exe 下运行，也还没有接入终端服务。
+3. 路由：命名空间内的中继经 Unix 套接字和 wsl.exe stdio 通道（见实测二）接到该环境已有的认证路由（Mihomo 节点），不经过用户自己的代理客户端。通道协议 `envara-wsl-channel/1`（逐流窗口、半关闭、违规即断开）已实现：主机端 `electron/wsl-channel.mjs`（`tests/wsl-channel.test.mjs`），发行版端 `native/wsl-agent`（Go，`go test` 加上通过 `docker run -i` stdio 的互通测试，均在本机 Docker 通过；2026-11-29 在 yyb 上经真实 wsl.exe 通过，见实测四末尾）。还没有接入终端服务。
 4. 文件：用挂载命名空间只暴露该环境的家目录和用户显式选择的 Windows 文件夹（drvfs，`metadata`），不暴露 Windows 用户目录和 SSH 私钥；shell 不能以 root 运行。界面提示 Windows 文件夹较慢、Windows 侧改动不触发文件监听。
 4a. SSH：命名空间里的 OpenSSH 沿用 macOS 的 broker 模型（ProxyCommand / askpass 经通道交给主进程），凭据留在 Windows 主进程。
 5. 终端：Envara 终端通过 `wsl.exe -d <发行版> --` 启动命名空间内的 shell（node-pty 可以直接运行 wsl.exe）；Claude Code 安装在环境自己的家目录。

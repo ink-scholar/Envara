@@ -39,6 +39,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o env
 go vet ./... && go test ./...
 node --test tests/wsl-channel.test.mjs              # host end, from the repository root
 node native/wsl-agent/tests/interop.mjs <dir-with-linux-agent> <image-with-python3>   # host <-> agent over docker run -i stdio
+node native/wsl-agent/tests/interop.mjs --wsl <distro> <agent-dir-in-distro>          # on Windows: over wsl.exe stdio
 ```
 
-Status: tested in Docker on macOS (Linux arm64 build, `go test` and the interop script). Not yet run under `wsl.exe` on Windows, not yet bundled, and not wired into the terminal service.
+Status: tested in Docker on macOS (Linux arm64 build, `go test` and the interop script) and on Windows 11 through `wsl.exe` (linux/amd64 build, WSL kernel 6.18, all interop checks passing). Not yet bundled, and not wired into the terminal service.

@@ -6,13 +6,19 @@
 set -u
 op=$1 N=$2
 NS=env-$N; RUN=/run/envara/$N; DATA=/var/lib/envara/$N; CONF=/etc/envara/$N
-SU=$(command -v su-exec)
+# Drop to the environment's uid: su-exec on Alpine, util-linux setpriv on Debian.
+# Word-split on purpose below: no element contains spaces.
+if SU=$(command -v su-exec); then DROP="$SU env-$N"
+else DROP="$(command -v setpriv) --reuid=env-$N --regid=env-$N --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs"; fi
 holder_pid() { cat $RUN/holder.pid 2>/dev/null; }
 
 case $op in
 up)
   uid=$3
-  id -u env-$N >/dev/null 2>&1 || adduser -D -H -h /home/env -s /bin/bash -u $uid env-$N
+  if ! id -u env-$N >/dev/null 2>&1; then
+    if command -v useradd >/dev/null; then useradd -M -d /home/env -s /bin/bash -u $uid -U env-$N
+    else adduser -D -H -h /home/env -s /bin/bash -u $uid env-$N; fi
+  fi
   mkdir -p $RUN $CONF $DATA/home $DATA/tmp /etc/netns/$NS
   chmod 700 $RUN $DATA; chown env-$N:env-$N $DATA/home $DATA/tmp; chmod 700 $DATA/home $DATA/tmp
   ip netns add $NS && ip -n $NS link set lo up
@@ -40,6 +46,10 @@ YAML
     mount -t tmpfs -o mode=755,size=1m tmpfs /run/envara
     mount -t tmpfs -o mode=1777,size=64m tmpfs /dev/shm
     mount -t proc -o hidepid=invisible proc /proc
+    # WSL's own ways to the Windows side: interop socket, WSLg (X, Wayland,
+    # PulseAudio, clipboard), the Windows GPU libraries and driver store.
+    if command -v findmnt >/dev/null; then for m in \$(findmnt -rn -t 9p,drvfs -o TARGET); do umount -l \$m; done; fi
+    for d in /run/WSL /mnt/wslg /usr/lib/wsl; do [ -d \$d ] && mount -t tmpfs -o mode=755,size=1m tmpfs \$d; done
     exec sleep infinity" &
   echo $! > $RUN/holder.pid
   sleep 3
@@ -49,7 +59,7 @@ exec)
   h=$(holder_pid)
   exec nsenter --net=/run/netns/$NS --mount=/proc/$h/ns/mnt -- \
     env -i HOME=/home/env USER=env-$N LOGNAME=env-$N SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin \
-    "$SU" env-$N /bin/sh -c "$*"
+    $DROP /bin/sh -c "$*"
   ;;
 down)
   uid=$(id -u env-$N)

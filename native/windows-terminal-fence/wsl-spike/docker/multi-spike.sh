@@ -46,6 +46,8 @@ $E exec a 'echo "sees terminal 1 pid in its own /tmp: $(cat /tmp/t1.pid)"; ls /p
 say "4a. file isolation between environments"
 $E exec a 'echo secret-a > ~/secret.txt; echo shm-a > /dev/shm/a; echo tmp-a > /tmp/a; id'
 $E exec b 'id; echo "HOME=$HOME"; ls -la ~; echo "--- /tmp:"; ls /tmp; echo "--- /dev/shm:"; ls /dev/shm; echo "--- other homes:"; ls /var/lib/envara 2>&1; find / -name secret.txt 2>/dev/null | head; echo "--- route sockets visible:"; ls /run/envara 2>&1'
+say "4a2. WSL paths to Windows inside the environment (expected: empty or absent)"
+$E exec b 'for d in /run/WSL /mnt/wslg /usr/lib/wsl /tmp/.X11-unix; do printf "%s: %s\n" $d "$(ls -A $d 2>&1 | tr "\n" " ")"; done; grep -cE " (9p|drvfs) " /proc/self/mounts | sed "s/^/9p or drvfs mounts: /"'
 say "4b. process isolation"
 $E exec b 'echo "b sees pids:"; ps -eo pid,user,args | head -20; kill -0 $(pgrep -f "sleep 300" | head -1) 2>&1 || echo "no a process visible to signal"'
 say "4c. b reaches a's route socket by path? (namespace hides it)"

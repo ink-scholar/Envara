@@ -234,10 +234,29 @@ Envara 终端 ──wsl.exe──▶ Envara 专用发行版（关闭 Windows int
 
 另外发现：经 SSH 包装上传时，stdin 超过约 600 KB 会失败，agent 二进制（2.5 MB）要分块传，`wsl.exe` 也会把命令行交给发行版里的 shell 重新解析，所以参数里不能带 `$` 或引号。产品里由 Envara 自己把 agent 放进 rootfs，不受这两点影响，但用 `wsl.exe` 启动时同样要避免让参数经过 shell 展开。
 
+### 实测五：Debian slim rootfs（2026-11-29，本机 Docker 构建，yyb 验证）
+
+构建：`npm run wsl:rootfs`（`scripts/prepare-wsl-rootfs.mjs` 加 `native/wsl-rootfs/build-rootfs.sh`，说明见 `native/wsl-rootfs/README.md`）。
+- 内容：Debian 13.8（trixie）minbase，按官方 slim 去掉文档、man 和 locale（保留 copyright），再加 `ca-certificates curl git iproute2 less procps socat`，共 130 个包；`/opt/envara/` 里放 Go agent 和固定版本的 Mihomo（linux-amd64-compatible v1.19.32，许可证和源码说明在 `/opt/envara/licenses/mihomo/`）；`/etc/wsl.conf` 与实测里用的相同（不自动挂盘、关闭 interop 和 Windows PATH、不启 systemd、默认 root）；不带 resolv.conf、hostname 和 apt 缓存。
+- 可信来源：包取自 `snapshot.debian.org` 的固定时间点，`InRelease` 和它签名的 `Release` 都按 SHA-256 固定。debootstrap 用 Release 校验 Packages、用 Packages 校验每个 .deb；打包前再核对 debootstrap 实际用到的 Release（它视服务器响应从 InRelease 取出，或直接下载 Release，两种情况都实际遇到过），如果它保留了 InRelease，也一并核对。snapshot 服务器偶尔中断 TLS 连接，wget 不会重试这类错误，所以整个 debootstrap 最多重来 3 次。Alpine 3.21 自带的 Debian 密钥太旧，验证不了 trixie 的签名，所以构建机不靠 GPG；更新快照时要先用当前 Debian 密钥人工验一次 InRelease 签名，再改固定值。
+- 本机 Docker Hub 和 ECR 镜像都拉不下来（EOF），所以构建机用本地已有的 Alpine 镜像（`ENVARA_WSL_ROOTFS_BUILDER`），在 arm64 Mac 上借 binfmt 模拟跑 amd64 的第二阶段。snapshot.debian.org 很慢，有一次单个文件卡住好几分钟，所以 wget 加了超时和重试，.deb 缓存在 `.cache/wsl-rootfs/debs`。
+- 构建结果：87 MiB（gz），解压后约 250 MB；两次独立构建的 sha256 相同（`26a187fd…`），可复现。最大的是 Mihomo（60 MB）和 git 连带的 perl（约 100 MB）；Claude Code 依赖 git，保留。
+
+yyb 上的验证（`wsl --import EnvaraRootfsTest`，内核 6.18）：
+- 默认用户 root，PATH 里没有 Windows 路径，没有 `/mnt/c`，唯一的 9p 挂载是只读的 `/usr/lib/wsl/drivers`。
+- interop：binfmt_misc 里仍登记着 `WSLInterop`（整个 WSL 虚拟机共用，Fedora 开着 interop），`/run/WSL/1_interop` 也存在，而且所有人可写。但实际运行 Windows 程序时，以 root、以 uid 1000、手动设置 `WSL_INTEROP` 三种方式，`cmd.exe /c echo > C:\Users\Public\…` 都没有在 Windows 上留下文件（日志 `UtilAcceptVsock … failed 110`，退出码却是 0）。结论：关闭 interop 后启动不了 Windows 进程。
+- WSLg 仍在工作：`/mnt/wslg` 里有 X、Wayland、PulseAudio 套接字，`/tmp/.X11-unix/X0` 存在，runtime-dir 属于 uid 1000。经 WSLg 可以到达 Windows 桌面和剪贴板，所以环境的挂载命名空间要盖住它们：`envctl.sh` 的 holder 现在会卸掉 9p/drvfs，并用 tmpfs 盖住 `/run/WSL`、`/mnt/wslg`、`/usr/lib/wsl`，`/tmp` 本来就是环境自己的。环境 uid 不要用 1000。
+- 测试工具（python3、tcpdump、bind9-dnsutils）用 apt 从 deb.debian.org 装上，说明 apt 源和发行版自带的密钥可用。
+- 实测四的多环境脚本（改为在 Debian 上用 `useradd` 和 util-linux `setpriv` 降权）全部结果与之前相同，新增的一项也通过：环境里 `/run/WSL`、`/mnt/wslg`、`/usr/lib/wsl` 为空，没有 `/tmp/.X11-unix`，没有 9p/drvfs 挂载。外部世界只收到 1 个 IGMP 报文，来自测试用的"Windows 侧"接口（10.9.0.1，在发行版的根命名空间），不是来自环境。
+- 通道互通测试全部通过（5 MiB 约 36 MB/s；卡住的流不影响其他流，6 ms）。
+- 验证后已注销 `EnvaraRootfsTest`，tar 包留在 `C:\Users\Admin\envara-test\wsl-rootfs\`。
+
+待定：发行版里的 Debian 包要随产品分发，正式发布前要决定怎样提供源码（书面承诺或附带源码包）。manifest 已列出每个二进制包对应的源码包和版本，源码都能从同一个快照取到。
+
 ### 落地需要的工作
 
-1. 发行版：随 Envara 提供一个最小 rootfs（带校验），首次使用时 `wsl --import` 为 Envara 专用发行版；关闭 interop 和 Windows PATH；卸载时注销。用户需要先装好 WSL2（首次需要管理员，可能要重启）。
-2. 命名空间管理：每个环境一个命名空间，启动或关闭终端时创建和清理；`/etc/netns/<ns>/resolv.conf` 指向 fake-ip；所有进程不继承代理变量。
+1. 发行版：随 Envara 提供一个最小 rootfs（带校验），首次使用时 `wsl --import` 为 Envara 专用发行版；关闭 interop 和 Windows PATH；卸载时注销。rootfs 构建已完成（Debian 13 slim，见实测五）；还没有接进打包和首次导入流程。用户需要先装好 WSL2（首次需要管理员，可能要重启）。
+2. 命名空间管理：每个环境一个命名空间，启动或关闭终端时创建和清理；环境的挂载命名空间要盖住 WSL 通往 Windows 的路径（`/run/WSL`、`/mnt/wslg`、`/usr/lib/wsl` 和 9p 挂载，见实测五）；`/etc/netns/<ns>/resolv.conf` 指向 fake-ip；所有进程不继承代理变量。
 3. 路由：命名空间内的中继经 Unix 套接字和 wsl.exe stdio 通道（见实测二）接到该环境已有的认证路由（Mihomo 节点），不经过用户自己的代理客户端。通道协议 `envara-wsl-channel/1`（逐流窗口、半关闭、违规即断开）已实现：主机端 `electron/wsl-channel.mjs`（`tests/wsl-channel.test.mjs`），发行版端 `native/wsl-agent`（Go，`go test` 加上通过 `docker run -i` stdio 的互通测试，均在本机 Docker 通过；2026-11-29 在 yyb 上经真实 wsl.exe 通过，见实测四末尾）。还没有接入终端服务。
 4. 文件：用挂载命名空间只暴露该环境的家目录和用户显式选择的 Windows 文件夹（drvfs，`metadata`），不暴露 Windows 用户目录和 SSH 私钥；shell 不能以 root 运行。界面提示 Windows 文件夹较慢、Windows 侧改动不触发文件监听。
 4a. SSH：命名空间里的 OpenSSH 沿用 macOS 的 broker 模型（ProxyCommand / askpass 经通道交给主进程），凭据留在 Windows 主进程。

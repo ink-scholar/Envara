@@ -6,6 +6,7 @@ build/native/
 build/claude-keychain/
 build/updater/
 build/proxy-core/
+build/wsl-rootfs/
 build/app-routing/
 build/development-app-routing/
 build/acceptance-app-routing/

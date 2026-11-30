@@ -25,6 +25,7 @@
     "native:rebuild": "node scripts/prepare-native.mjs --force-rebuild",
     "postinstall": "node scripts/prepare-native.mjs",
     "proxy:prepare": "node scripts/prepare-proxy-core.mjs",
+    "wsl:rootfs": "node scripts/prepare-wsl-rootfs.mjs",
     "test:anytls": "node scripts/anytls-smoke.mjs --native",
     "routing:build:mac": "node scripts/build-macos-app-routing.mjs",
     "routing:build:mac:acceptance": "node scripts/build-macos-app-routing.mjs --acceptance",

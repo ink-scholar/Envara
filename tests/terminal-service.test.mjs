@@ -824,3 +824,38 @@ test('macOS and Windows without WSL report no Linux environment and refuse to se
   assert.deepEqual(await f.service.linuxEnvironmentStatus(), { supported: false });
   await assert.rejects(f.service.setupLinuxEnvironment(), { code: 'WSL_UNSUPPORTED' });
 });
+
+test('Windows: a Claude Code session installs into the Linux environment and passes its login profile and privacy mode', async t => {
+  const launches = [], installs = [], fence = wslFence();
+  fence.installClaude = async options => { installs.push(options); options.onProgress?.({ phase: 'installing', version: '2.1.400' }); return { installed: true, version: '2.1.400' }; };
+  fence.claudeStatus = async () => ({ installed: true, version: '2.1.400' });
+  fence.status = async () => ({ supported: true, wsl: true, installed: true, outdated: false, bundled: true, running: 0 });
+  const f = await fixture(t, { networkFence: fence, claudePlatform: 'win32', resolveContext: async id => ({ ...(await managedContext(id)), privacy: { mode: 'strict' } }), ptyFactory: recordingPty(launches) });
+  await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
+  const session = await f.service.create({ id: 'profile_a', kind: 'claude-code', browserProfileId: 'profile_a' });
+  assert.equal(session.kind, 'claude-code');
+  assert.equal(session.network.fenceKind, 'wsl');
+  // Installed through the environment's own route, never from the host.
+  assert.equal(installs.length, 1);
+  assert.equal(installs[0].profileId, 'profile_a');
+  assert.equal(installs[0].proxyUrl, 'http://runtime-user:runtime-password@127.0.0.1:51234');
+  assert.deepEqual(fence.wraps[0].claude, { accountId: 'default', privacy: { mode: 'strict' } });
+  assert.equal(launches[0].executable, 'C:\\Windows\\System32\\wsl.exe');
+  assert.deepEqual(await f.service.claudeInstallationStatus({ id: 'profile_a' }), { installed: true, version: '2.1.400' });
+});
+
+test('Windows: Claude Code sessions need a set-up Linux environment and only take the official download', async t => {
+  const launches = [], fence = wslFence({ available: false });
+  const f = await fixture(t, { networkFence: fence, claudePlatform: 'win32', resolveContext: managedContext, ptyFactory: recordingPty(launches) });
+  await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
+  await assert.rejects(f.service.create({ id: 'profile_a', kind: 'claude-code', browserProfileId: 'profile_a' }), { code: 'CLAUDE_LINUX_ENVIRONMENT_REQUIRED' });
+  const ready = wslFence();
+  const g = await fixture(t, { networkFence: ready, claudePlatform: 'win32', resolveContext: managedContext, ptyFactory: recordingPty(launches) });
+  await g.service.setDirectory({ id: 'profile_a', path: g.cwd });
+  await assert.rejects(g.service.create({ id: 'profile_a', kind: 'claude-code', browserProfileId: 'profile_a', claudeInstallSource: 'local' }), { code: 'CLAUDE_CODE_INSTALL_SOURCE_INVALID' });
+  assert.equal(launches.length, 0);
+  // Without the WSL fence at all, Windows still refuses Claude Code sessions.
+  const plain = await fixture(t, { claudePlatform: 'win32' });
+  await plain.service.setDirectory({ id: 'profile_a', path: plain.cwd });
+  await assert.rejects(plain.service.create({ id: 'profile_a', kind: 'claude-code', browserProfileId: 'profile_a' }), { code: 'CLAUDE_CODE_UNSUPPORTED_PLATFORM' });
+});

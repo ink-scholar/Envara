@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { macOSOnly as test } from './support/platform-test.mjs';
 import path from 'node:path';
@@ -259,10 +260,31 @@ test('failure cleanup preserves a replacement destination whose inode it does no
 
 test('unsupported platforms are refused without downloading an unchecked executable', async t => {
   const fixture = await setup(t);
-  for (const [platform, arch] of [['linux', 'x64'], ['win32', 'x64'], ['darwin', 'ia32']]) {
+  for (const [platform, arch] of [['linux', 'arm64'], ['win32', 'x64'], ['darwin', 'ia32']]) {
     await rejectedCleanly(fixture, 'CLAUDE_CODE_PLATFORM_UNSUPPORTED', { platform, arch });
   }
   assert.equal(fixture.connects.length, 0); assert.equal(fixture.requests.length, 0);
+});
+
+test('linux-x64 (the Windows Linux environment) is checked against the manifest and must be an x86-64 ELF executable', async t => {
+  const elf = Buffer.alloc(4096); elf.writeUInt32BE(0x7f454c46, 0); elf[4] = 2; elf[5] = 1; elf.writeUInt16LE(0x3e, 18);
+  const entry = { binary: 'claude', checksum: createHash('sha256').update(elf).digest('hex'), size: elf.length };
+  const serveLinux = body => (request, response, { defaults }) => {
+    if (request.url !== '/releases/2.1.300/linux-x64/claude') return defaults(request, response);
+    response.setHeader('Content-Length', body.length); response.end(body);
+  };
+  const good = await setup(t, { mutateManifest: manifest => { manifest.platforms['linux-x64'] = entry; }, respond: serveLinux(elf) });
+  const result = await good.run({ platform: 'linux', arch: 'x64' });
+  assert.equal(result.checksum, entry.checksum);
+  assert.deepEqual(await readFile(good.destination), elf);
+  // No Apple signature check for a Linux build.
+  assert.equal(good.signatures.length, 0);
+  assert.ok(good.requests.some(request => request.url === '/releases/2.1.300/linux-x64/claude'));
+
+  // The manifest names it, the checksum matches, but it is not an x86-64 ELF.
+  const notElf = Buffer.from('#!/bin/sh\necho not a native build\n'.padEnd(4096, ' '));
+  const wrong = await setup(t, { mutateManifest: manifest => { manifest.platforms['linux-x64'] = { binary: 'claude', checksum: createHash('sha256').update(notElf).digest('hex'), size: notElf.length }; }, respond: serveLinux(notElf) });
+  await rejectedCleanly(wrong, 'CLAUDE_CODE_DOWNLOAD_INTEGRITY_FAILED', { platform: 'linux', arch: 'x64' });
 });
 
 test('progress listener exceptions cannot interrupt verified download completion', async t => {

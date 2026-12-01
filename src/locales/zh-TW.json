@@ -1135,5 +1135,13 @@
   "这个版本的 Envara 带来了新的组件。更新前，终端不会在其中启动。": "這個版本的 Envara 帶來了新的元件。更新前，終端機不會在其中啟動。",
   "更新…": "更新…",
   "更新 Linux 隔离环境失败。": "更新 Linux 隔離環境失敗。",
-  "Linux 隔离环境尚未设置。": "Linux 隔離環境尚未設定。"
+  "Linux 隔离环境尚未设置。": "Linux 隔離環境尚未設定。",
+  "Claude Code 会话需要先更新 Linux 隔离环境。": "Claude Code 工作階段需要先更新 Linux 隔離環境。",
+  "Claude Code 会话需要先设置 Linux 隔离环境。": "Claude Code 工作階段需要先設定 Linux 隔離環境。",
+  "首次打开时，会经此环境的网络下载 Claude Code 官方版本，安装到此环境的 Linux 家目录。": "首次開啟時，會經此環境的網路下載 Claude Code 官方版本，安裝到此環境的 Linux 家目錄。",
+  "Linux 隔离环境中的 Claude Code 只能经网络下载官方版本。": "Linux 隔離環境中的 Claude Code 只能經網路下載官方版本。",
+  "无法在 Linux 隔离环境中安装 Claude Code。": "無法在 Linux 隔離環境中安裝 Claude Code。",
+  "无法删除此登录档案在 Linux 隔离环境中的资料。": "無法刪除此登入檔案在 Linux 隔離環境中的資料。",
+  "Claude 登录档案无效。": "Claude 登入檔案無效。",
+  "Claude Code 隐私设置无效。": "Claude Code 隱私設定無效。"
 }

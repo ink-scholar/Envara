@@ -1,6 +1,6 @@
 // Packaging gate for the Windows installer: build/wsl-rootfs must hold a rootfs
 // that matches its manifest and was built from this checkout's envctl,
-// wsl.conf and profile snippet. The rootfs is built with `npm run wsl:rootfs`
+// wsl.conf, profile snippet and claude wrapper. The rootfs is built with `npm run wsl:rootfs`
 // on a machine with Docker and copied here; a stale or altered one is refused.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -30,6 +30,7 @@ export async function verifyWslRootfs({ rootDir = ROOT, directory = path.join(ro
   if (manifest.envara?.envctl?.sha256 !== sha256(await repo('envctl'))) problems.push('envctl (rebuild after changing native/wsl-rootfs/envctl)');
   if (manifest.envara?.wslConf !== sha256(await repo('wsl.conf'))) problems.push('wsl.conf');
   if (manifest.envara?.profile !== sha256(await repo('profile-envara.sh'))) problems.push('profile-envara.sh');
+  if (manifest.envara?.claudeWrapper !== sha256(await repo('claude-wrapper.sh'))) problems.push('claude-wrapper.sh');
   let actual = null;
   try { actual = await fileSha256(tarball); } catch { problems.push('rootfs file missing'); }
   if (actual && actual !== manifest.rootfs?.sha256) problems.push('rootfs digest');

@@ -79,6 +79,35 @@ test('an outdated distro is reported, refuses terminals, and is updated only on 
   await assert.rejects(new TerminalWslFence({ distro: fakeDistro(), environments: environments() }).update(), { code: 'WSL_DISTRO_MISSING' });
 });
 
+test('Claude Code goes into the environment from the official download, and a session carries its profile and privacy', async t => {
+  const dir = await (await import('node:fs/promises')).mkdtemp(path.join(os.tmpdir(), 'envara-wsl-claude-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let installed = null;
+  const distro = fakeDistro({ installed: true });
+  const piped = [];
+  distro.run = async args => ({ code: 0, stdout: Buffer.from(installed ? `claude ${installed}\n` : 'claude none\n'), stderr: Buffer.from('') });
+  distro.runWithFile = async (command, file) => { piped.push({ command, body: await readFile(file, 'utf8') }); installed = command[3]; return { code: 0, stdout: 'installed', stderr: '' }; };
+  const downloads = [];
+  const fence = new TerminalWslFence({ distro, environments: environments(), tempDir: dir,
+    downloadClaude: async options => { downloads.push(options); await writeFile(options.destination, 'verified build'); return { version: '2.1.400' }; } });
+  assert.deepEqual(await fence.claudeStatus('profile_a'), { installed: false, version: null });
+  const progress = [];
+  assert.deepEqual(await fence.installClaude({ profileId: 'profile_a', proxyUrl: 'http://u:p@127.0.0.1:1', onProgress: p => progress.push(p.phase) }), { installed: true, version: '2.1.400' });
+  assert.deepEqual([downloads[0].platform, downloads[0].arch, downloads[0].proxyUrl], ['linux', 'x64', 'http://u:p@127.0.0.1:1']);
+  assert.deepEqual(piped, [{ command: ['/opt/envara/envctl', 'install-claude', wslEnvironmentName('profile_a'), '2.1.400'], body: 'verified build' }]);
+  assert.deepEqual(progress, ['installing']);
+  // The staged download is gone; an existing installation is reused.
+  assert.deepEqual((await (await import('node:fs/promises')).readdir(dir)), []);
+  await fence.installClaude({ profileId: 'profile_a', proxyUrl: 'http://u:p@127.0.0.1:1' });
+  assert.equal(downloads.length, 1);
+
+  const managed = { running: () => [], close: async () => {}, acquire: async () => ({ name: 'abcdef0123456789', release: async () => {} }) };
+  const launcher = new TerminalWslFence({ distro, environments: managed });
+  const launch = await launcher.wrap(null, { routePort: 1, endpoint: 'http://127.0.0.1:1', profileId: 'p', cwd: 'C:\\work', timezone: 'UTC', claude: { accountId: 'work', privacy: { mode: 'strict' } } });
+  assert.deepEqual(launch.args.slice(-6), ['exec', 'abcdef0123456789', 'UTC', 'C:\\work', 'work', 'strict']);
+  await assert.rejects(launcher.wrap(null, { routePort: 1, endpoint: 'http://127.0.0.1:1', profileId: 'p', cwd: 'C:\\work', timezone: 'UTC', claude: { accountId: '../x', privacy: 'standard' } }), { code: 'CLAUDE_ACCOUNT_INVALID' });
+});
+
 test('deleting an environment purges its Linux data, and only that environment\'s', async () => {
   const distro = fakeDistro({ installed: true });
   const fence = new TerminalWslFence({ distro, environments: environments() });
@@ -111,10 +140,11 @@ test('the packaging gate refuses a rootfs that does not match this checkout', as
   await writeFile(path.join(root, 'native', 'wsl-rootfs', 'envctl'), 'VERSION=2\n');
   await writeFile(path.join(root, 'native', 'wsl-rootfs', 'wsl.conf'), '[interop]\n');
   await writeFile(path.join(root, 'native', 'wsl-rootfs', 'profile-envara.sh'), 'PATH=x\n');
+  await writeFile(path.join(root, 'native', 'wsl-rootfs', 'claude-wrapper.sh'), 'exec claude\n');
   await writeFile(path.join(root, 'build', 'wsl-rootfs', WSL_ROOTFS.fileName), 'rootfs');
   const manifest = { schema: WSL_ROOTFS.schema, schemaVersion: WSL_ROOTFS.schemaVersion, rootfs: { sha256: sha('rootfs') },
     debian: { snapshot: WSL_ROOTFS.snapshot, releaseSha256: WSL_ROOTFS.releaseSha256, extraPackages: [...WSL_ROOTFS.packages] },
-    envara: { envctl: { version: 2, sha256: sha('VERSION=2\n') }, wslConf: sha('[interop]\n'), profile: sha('PATH=x\n') } };
+    envara: { envctl: { version: 2, sha256: sha('VERSION=2\n') }, wslConf: sha('[interop]\n'), profile: sha('PATH=x\n'), claudeWrapper: sha('exec claude\n') } };
   const manifestPath = path.join(root, 'build', 'wsl-rootfs', WSL_ROOTFS.fileName.replace(/\.tar\.gz$/, '.json'));
   await writeFile(manifestPath, JSON.stringify(manifest));
   assert.equal((await verifyWslRootfs({ rootDir: root })).envctlVersion, 2);

@@ -79,7 +79,8 @@ async function fixture(t) {
   t.after(() => rm(rootDir, { recursive: true, force: true }));
   for (const [rel, body] of [['third_party/proxy-core/LICENSE', 'GPL'], ['third_party/proxy-core/SOURCE.md', 'src'],
     ['native/wsl-rootfs/wsl.conf', '[interop]\nenabled = false\n'], ['native/wsl-rootfs/build-rootfs.sh', '#!/bin/sh\n'],
-    ['native/wsl-rootfs/envctl', '#!/bin/sh\nVERSION=7\n'], ['native/wsl-rootfs/profile-envara.sh', 'PATH=x\n']]) {
+    ['native/wsl-rootfs/envctl', '#!/bin/sh\nVERSION=7\n'], ['native/wsl-rootfs/profile-envara.sh', 'PATH=x\n'],
+    ['native/wsl-rootfs/claude-wrapper.sh', '#!/bin/sh\nexec claude\n']]) {
     await mkdir(path.dirname(path.join(rootDir, rel)), { recursive: true });
     await writeFile(path.join(rootDir, rel), body);
   }
@@ -102,7 +103,7 @@ test('prepare stages the Envara files, runs the builder and writes the manifest'
     await writeFile(path.join(out, 'packages.tsv'), 'bash\t5.2\tamd64\tbash\t5.2\n');
   };
   const { tarball, manifest } = await prepareWslRootfs({ rootDir, agentPath, runImpl, mihomoImpl });
-  assert.deepEqual(staged, ['envara-wsl-agent', 'envctl', 'licenses', 'mihomo']);
+  assert.deepEqual(staged, ['bin', 'envara-wsl-agent', 'envctl', 'licenses', 'mihomo']);
   assert.equal(manifest.envara.envctl.version, 7);
   assert.equal(await readFile(tarball, 'utf8'), 'tar');
   assert.equal(manifest.rootfs.bytes, 3);

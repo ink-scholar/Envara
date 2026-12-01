@@ -11,7 +11,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const keep = process.argv.includes('--keep');
-const [repo, rootfsPath, manifestPath, routePortText, workFolder, ptyBase] = process.argv.slice(2).filter(arg => arg !== '--keep');
+const withClaude = process.argv.includes('--claude');
+const [repo, rootfsPath, manifestPath, routePortText, workFolder, ptyBase] = process.argv.slice(2).filter(arg => !['--keep', '--claude'].includes(arg));
 const load = rel => import(pathToFileURL(path.join(repo, rel)).href);
 const { WslDistro } = await load('electron/wsl-distro.mjs');
 const { WslEnvironmentManager } = await load('electron/wsl-environment.mjs');
@@ -25,11 +26,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const distro = new WslDistro({ name: 'EnvaraE2E', installDir: path.join(os.tmpdir(), 'envara-e2e-distro'), rootfsPath, manifestPath });
 const environments = new WslEnvironmentManager({ distro });
-const fence = new TerminalWslFence({ distro, environments });
+const fence = new TerminalWslFence({ distro, environments, tempDir: path.join(path.dirname(workFolder), 'e2e-staging') });
 
 /** A terminal: run commands, read back their output between markers. */
-async function terminal(cwd) {
-  const launch = await fence.wrap(null, { routePort, endpoint: `http://127.0.0.1:${routePort}`, profileId: 'e2e-profile', cwd, timezone: 'Asia/Tokyo',
+async function terminal(cwd, claude = null) {
+  const launch = await fence.wrap(null, { routePort, endpoint: `http://127.0.0.1:${routePort}`, profileId: 'e2e-profile', cwd, timezone: 'Asia/Tokyo', claude,
     onFailure: error => console.log('environment failure:', error.code, error.message) });
   const p = pty.spawn(launch.executable, launch.args, { name: 'xterm-256color', cols: 160, rows: 40, cwd, env: launch.environment, useConpty: true });
   let out = ''; p.onData(d => { out += d; });
@@ -47,7 +48,8 @@ async function terminal(cwd) {
     return `TIMEOUT; screen: ${out.slice(-400)}`;
   };
   await sleep(1500);
-  return { run, close: async () => { p.kill(); await sleep(500); await launch.release(); }, launch };
+  const screen = () => out.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r/g, '');
+  return { run, close: async () => { p.kill(); await sleep(500); await launch.release(); }, launch, write: data => p.write(data), screen };
 }
 
 try {
@@ -109,10 +111,35 @@ try {
   const lines = left.stdout.toString().trim();
   check('nothing of the environment is left (namespace, background processes, Mihomo)', /^0\n0$/.test(lines), lines.replace(/\n/g, ' | '));
 
+  if (withClaude) {
+    // Claude Code: the official linux-x64 build through the route, installed as
+    // the environment's own; a session with a login profile and strict privacy.
+    const ti = Date.now();
+    const installed = await fence.installClaude({ profileId: 'e2e-profile', proxyUrl: `http://127.0.0.1:${routePort}` });
+    check('Claude Code installs from the official download into the environment', installed.installed && /^\d+\.\d+\.\d+/.test(installed.version), `${installed.version} in ${((Date.now() - ti) / 1000).toFixed(1)} s`);
+    const reused = Date.now();
+    await fence.installClaude({ profileId: 'e2e-profile', proxyUrl: `http://127.0.0.1:${routePort}` });
+    check('an existing installation is reused', Date.now() - reused < 15000, `${Date.now() - reused} ms`);
+    const c = await terminal(workFolder, { accountId: 'work', privacy: 'strict' });
+    const env = await c.run('command -v claude; echo "$CLAUDE_CONFIG_DIR|$DISABLE_TELEMETRY|$DO_NOT_TRACK|$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|$DISABLE_AUTOUPDATER"; ls -ld "$CLAUDE_CONFIG_DIR" | cut -c1-10; claude --version', 60000);
+    check('the session runs Envara\'s wrapper with the profile\'s config and strict privacy', /^\/opt\/envara\/bin\/claude\n\/home\/env\/\.envara\/claude\/work\|1\|1\|1\|1\ndrwx------\n.*Claude Code/m.test(env), env.replace(/\n/g, ' | '));
+    c.write('claude\r');
+    let seen = '';
+    for (let i = 0; i < 60 && !/claude\.ai\/oauth|Paste code|theme|Choose the text style|Select login method/i.test(seen); i++) { await sleep(1000); seen = c.screen().slice(-3000); }
+    check('claude starts and reaches its first-run / sign-in screen through the isolated network', /claude\.ai\/oauth|Paste code|theme|text style|login method/i.test(seen), seen.split('\n').filter(Boolean).slice(-4).join(' | ').slice(0, 300));
+    c.write('\x03'); await sleep(500); c.write('\x03'); await sleep(1000);
+    await c.close();
+    await sleep(1000);
+    const has = async () => (await distro.run(['-d', distro.name, '-u', 'root', '--exec', '/bin/sh', '-c', `ls -d /var/lib/envara/*/home/.envara/claude/work 2>/dev/null | wc -l`])).stdout.toString().trim();
+    const before = await has();
+    await fence.removeClaudeAccount('e2e-profile', 'work');
+    check('deleting a login profile removes its config in the environment', before === '1' && await has() === '0', `${before} -> ${await has()}`);
+  }
+
   // Components left by an older Envara: terminals are refused until the
   // explicit update, which replaces Envara's files and keeps the homes.
   await distro.run(['-d', distro.name, '-u', 'root', '--exec', '/bin/sh', '-c',
-    "sed -i 's/^VERSION=2$/VERSION=1/; s/^  purge) .*$/  purge) die \\\"no purge in this version\\\" ;;/' /opt/envara/envctl && echo '# older' > /etc/profile.d/envara.sh"]);
+    "sed -i 's/^VERSION=[0-9]*$/VERSION=1/; s/^  purge) .*$/  purge) die \\\"no purge in this version\\\" ;;/' /opt/envara/envctl && echo '# older' > /etc/profile.d/envara.sh"]);
   fence.verified = false;
   const old = await fence.status();
   check('components from an older Envara are reported outdated', old.installed && old.outdated, JSON.stringify(old));

@@ -134,6 +134,10 @@ export async function prepareWslRootfs({ rootDir = ROOT, outputDir = path.join(r
     for (const name of ['LICENSE', 'SOURCE.md']) await copyFile(path.join(rootDir, 'third_party', 'proxy-core', name), path.join(envara, 'licenses', 'mihomo', name));
     await copyFile(path.join(rootDir, 'native', 'wsl-rootfs', 'wsl.conf'), path.join(overlay, 'etc', 'wsl.conf'));
     await copyFile(path.join(rootDir, 'native', 'wsl-rootfs', 'profile-envara.sh'), path.join(overlay, 'etc', 'profile.d', 'envara.sh'));
+    await mkdir(path.join(envara, 'bin'), { recursive: true });
+    const wrapperFile = path.join(envara, 'bin', 'claude');
+    await copyFile(path.join(rootDir, 'native', 'wsl-rootfs', 'claude-wrapper.sh'), wrapperFile);
+    await chmod(wrapperFile, 0o755);
     const envctlFile = path.join(envara, 'envctl');
     await copyFile(path.join(rootDir, 'native', 'wsl-rootfs', 'envctl'), envctlFile);
     await chmod(envctlFile, 0o755);
@@ -159,6 +163,7 @@ export async function prepareWslRootfs({ rootDir = ROOT, outputDir = path.join(r
         envctl: { path: '/opt/envara/envctl', version: envctlVersion, sha256: sha256(envctl) },
         wslConf: sha256(await readFile(path.join(overlay, 'etc', 'wsl.conf'))),
         profile: sha256(await readFile(path.join(overlay, 'etc', 'profile.d', 'envara.sh'))),
+        claudeWrapper: sha256(await readFile(path.join(envara, 'bin', 'claude'))),
       },
       sourceDateEpoch: sourceDateEpoch(),
     };

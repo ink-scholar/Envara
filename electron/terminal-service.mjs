@@ -540,6 +540,12 @@ export class TerminalService {
   }
   async claudeInstallationStatus({ id }) {
     validId(id); await this.ready;
+    if (this.claudePlatform === 'win32' && this.wslFence()) {
+      // Only a set-up, current Linux environment is asked; otherwise nothing is installed there.
+      const state = await this.wslFence().status();
+      if (!state.installed || state.outdated) return { installed: false };
+      return this.wslFence().claudeStatus(id);
+    }
     return inspectClaudeInstallation({ home: path.join(this.profilesDir, id, 'home') });
   }
   createClaudeAccount({ id, name }) {
@@ -609,7 +615,10 @@ export class TerminalService {
       if (this.closed) throw codeError('应用正在退出。', 'APP_CLOSING');
       if (this.accountInUse(id, accountId)) throw codeError('请先关闭使用此登录档案的 Claude 终端，再删除。', 'CLAUDE_ACCOUNT_IN_USE');
       const recovered = await this.recoverClaudeAccountDeletion(id, accountId, { allowPending: true });
-      if (recovered.deleted) return { accountId, deleted: true, cleanupPending: recovered.cleanupPending === true };
+      if (recovered.deleted) {
+        const linuxPending = !await this.removeLinuxClaudeAccount(id, accountId);
+        return { accountId, deleted: true, cleanupPending: recovered.cleanupPending === true || linuxPending };
+      }
       await this.claudeAccounts.get(id, accountId);
       const original = await checkedAccountPath(this.root, ['profiles', id, 'claude-accounts', accountId]);
       let detached;
@@ -631,15 +640,23 @@ export class TerminalService {
         }
         throw codeError('Claude 登录档案删除未完成，原资料已保留，请重试。', 'CLAUDE_ACCOUNT_DELETE_FAILED');
       }
+      // Windows: the profile's config (with its sign-in) also lives in the Linux environment.
+      const linuxPending = !await this.removeLinuxClaudeAccount(id, accountId);
       if (detached) {
         try { await this.recoverClaudeAccountDeletion(id, accountId); }
         catch { return { accountId, deleted: true, cleanupPending: true }; }
       }
-      return { accountId, deleted: true, cleanupPending: false };
+      return { accountId, deleted: true, cleanupPending: linuxPending };
     }).catch(error => {
       if (/^(CLAUDE_ACCOUNT_|TERMINAL_UNSAFE_PATH$|APP_CLOSING$)/.test(error?.code ?? '')) throw error;
       throw codeError('Claude 登录档案删除未完成，原资料已保留，请重试。', 'CLAUDE_ACCOUNT_DELETE_FAILED');
     }).finally(() => this.deletingClaudeAccounts.delete(key));
+  }
+  /** True when nothing of the profile is left in the Linux environment (or there is none). */
+  async removeLinuxClaudeAccount(id, accountId) {
+    if (this.claudePlatform !== 'win32' || !this.wslFence()) return true;
+    try { await this.wslFence().removeClaudeAccount(id, accountId); return true; }
+    catch (error) { console.warn(`Envara Linux environment: login profile cleanup failed: ${error.message}`); return false; }
   }
   async setLinkBrowser({ id, browserProfileId }) {
     return this.serialized(id, async () => {
@@ -785,7 +802,7 @@ export class TerminalService {
   shell(environment) { return terminalShell(environment, { platform: process.platform, hostEnvironment: process.env }); }
   async create({ id, columns, rows, fresh = false, directory = null, kind = 'shell', browserProfileId = null, claudeAccountId: accountId = null, claudeInstallSource, requestId = null }) {
     if (!['shell', 'claude-code'].includes(kind)) throw codeError('终端会话类型无效。');
-    if (kind === 'claude-code' && this.claudePlatform !== 'darwin') throw claudeUnsupported();
+    if (kind === 'claude-code' && !this.claudeSupported()) throw claudeUnsupported();
     if (kind === 'claude-code' && (browserProfileId !== id || browserProfileId === 'system')) throw codeError('Claude Code 必须使用创建终端时选定的境舱浏览器。', 'CLAUDE_BROWSER_REQUIRED');
     if (requestId != null) validId(requestId);
     if (kind !== 'claude-code' && accountId != null) throw codeError('普通终端不能选择 Claude 登录档案。', 'CLAUDE_ACCOUNT_INVALID');
@@ -916,7 +933,7 @@ export class TerminalService {
     return result;
   }
   async startSession({ id, cwd, columns, rows, context: copiedContext, source, kind = 'shell', browserProfileId = null, account = null, requestId = null, claudeInstallSource = 'download', savedEntry = null }) {
-    if (kind === 'claude-code' && this.claudePlatform !== 'darwin') throw claudeUnsupported();
+    if (kind === 'claude-code' && !this.claudeSupported()) throw claudeUnsupported();
     if ([...this.sessions.values()].filter(session => ['starting', 'running', 'closing'].includes(session.status)).length >= MAX_SESSIONS) throw codeError('最多同时打开 8 个终端会话。', 'TERMINAL_LIMIT');
     const session = { sessionId: `term_${randomUUID().replaceAll('-', '')}`, profileId: id, kind, requestId, claudeAccountId: account?.id ?? null, claudeAccountName: account?.name ?? null, claudeInstallSource: kind === 'claude-code' ? claudeInstallSource : null, abortController: new AbortController(), browserProfileId: kind === 'claude-code' ? browserProfileId : null, status: 'starting', cwd, columns: integer(columns, 100, 20, 400), rows: integer(rows, 30, 5, 150), startedAt: new Date().toISOString(), sequence: 0, replay: '', events: [], queuedBytes: 0, secretTail: '', secrets: [], disposables: [], finished: false, pumping: false };
     if (savedEntry) { session.savedTerminalId = savedEntry.id; session.savedTerminalName = savedEntry.name; }
@@ -996,14 +1013,25 @@ export class TerminalService {
       }
       const withSsh = environment => ({ ...environment, ...session.sshBinding?.environment,
         PATH: [session.sshBinding?.binDirectory, environment.PATH].filter(Boolean).join(path.delimiter) });
+      // Windows: Claude Code runs inside the environment's Linux namespace,
+      // installed there and signed in there; none of the macOS host pieces apply.
+      const wslClaude = kind === 'claude-code' && this.claudePlatform === 'win32';
       if (kind === 'claude-code') {
         if (!proxy || !loopbackRoutePort(session.bridge, endpoint) || !this.networkFence) throw codeError('Claude Code 专用会话需要支持网络围栏的代理线路。', 'CLAUDE_NETWORK_FENCE_REQUIRED');
-        if (!this.browserBroker || !linkShim) throw codeError('Claude 浏览器通道不可用，未启动会话。', 'CLAUDE_BROWSER_UNAVAILABLE');
+        if (wslClaude) {
+          if (session.claudeInstallSource !== 'download') throw codeError('Linux 隔离环境中的 Claude Code 只能经网络下载官方版本。', 'CLAUDE_CODE_INSTALL_SOURCE_INVALID');
+          if (!this.wslFence() || !await this.wslFence().available()) throw codeError('Claude Code 会话需要先设置 Linux 隔离环境。', 'CLAUDE_LINUX_ENVIRONMENT_REQUIRED');
+          this.assertStarting(session);
+        } else if (!this.browserBroker || !linkShim) throw codeError('Claude 浏览器通道不可用，未启动会话。', 'CLAUDE_BROWSER_UNAVAILABLE');
       }
-      await this.prepareSessionKeychain(session, directories.home, { required: kind === 'claude-code' });
+      await this.prepareSessionKeychain(session, directories.home, { required: kind === 'claude-code' && !wslClaude });
       this.assertStarting(session);
       let claudeLaunch = null;
-      if (kind === 'claude-code') {
+      if (wslClaude) {
+        await this.wslFence().installClaude({ profileId: id, proxyUrl: endpoint, signal: session.abortController.signal,
+          onProgress: progress => this.installProgress(session, progress) });
+        this.assertStarting(session);
+      } else if (kind === 'claude-code') {
         const installation = await this.claudeInstaller({ home: directories.home, source: session.claudeInstallSource,
           findHostExecutable: () => this.claudeExecutableResolver({ hostHome: this.hostHome, platform: process.platform, additionalExecutablePaths: this.additionalExecutablePaths }),
           downloadContext: { proxyUrl: endpoint, signal: session.abortController.signal },
@@ -1041,6 +1069,7 @@ export class TerminalService {
       this.assertStarting(session);
       if (wslReady) {
         shell = await wslFence.wrap(shell, { routePort, endpoint, profileId: id, cwd, timezone,
+          claude: wslClaude ? { accountId: account?.id ?? DEFAULT_CLAUDE_ACCOUNT, privacy: session.launchContext.privacy } : null,
           onFailure: error => { this.markWslFailure(session, error); void this.close({ sessionId: session.sessionId }).catch(() => {}); } });
         session.wslRelease = shell.release;
         session.networkFence = true;
@@ -1369,6 +1398,8 @@ export class TerminalService {
   /* The Envara Linux environment (Windows). Status is read-only; setup and
    * removal are explicit user actions and never run while its terminals do. */
   wslFence() { return this.networkFence?.kind === 'wsl' ? this.networkFence : null; }
+  /** macOS natively; Windows inside the Linux environment. */
+  claudeSupported() { return this.claudePlatform === 'darwin' || (this.claudePlatform === 'win32' && !!this.wslFence()); }
   wslSessionsOpen() { return [...this.sessions.values()].some(session => !session.finished && session.wslRelease); }
   async linuxEnvironmentStatus() {
     const fence = this.wslFence();

@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { constants } from 'node:fs';
 import { lstat, open, realpath, rm } from 'node:fs/promises';
 import { HttpsProxyAgent } from 'https-proxy-agent';
+import { writableByOthers } from './file-trust.mjs';
 
 export const CLAUDE_RELEASE_BASE = 'https://downloads.claude.ai/claude-code-releases/';
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -37,15 +38,30 @@ async function verifyMacSignature(filename, { signal }) {
   } catch { abort(signal); throw failure('CLAUDE_CODE_DOWNLOAD_SIGNATURE_FAILED'); }
 }
 
+/* Linux builds carry no signature to check: like the official installer, trust
+ * rests on the manifest checksum over HTTPS. This only refuses a file that is
+ * not the executable kind the manifest names. */
+async function verifyLinuxExecutable(filename) {
+  const handle = await open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const header = Buffer.alloc(64);
+    const { bytesRead } = await handle.read(header, 0, 64, 0);
+    if (bytesRead < 64 || header.readUInt32BE(0) !== 0x7f454c46 || header[4] !== 2 || header[5] !== 1 || header.readUInt16LE(18) !== 0x3e) throw failure('CLAUDE_CODE_DOWNLOAD_INTEGRITY_FAILED');
+  } finally { await handle.close(); }
+}
+// Supported targets: macOS (both architectures, Apple signature checked) and
+// x86-64 Linux for the Windows Linux environment.
+const TARGETS = Object.freeze({ 'darwin-arm64': 'darwin', 'darwin-x64': 'darwin', 'linux-x64': 'linux' });
+
 /** Trusted native test seams only. No endpoint/TLS options are accepted by IPC. */
 export function createClaudeNativeDownloader({ baseURL = CLAUDE_RELEASE_BASE, tlsOptions = {}, verifySignature = verifyMacSignature,
   deadlineMs = 10 * 60 * 1000 } = {}) {
   const base = new URL(baseURL);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || !base.pathname.endsWith('/')) throw failure('CLAUDE_CODE_DOWNLOAD_FAILED');
   return async function download({ destination, proxyUrl, signal, onProgress, platform = process.platform, arch = process.arch }) {
-    // Dedicated terminals currently have native acceptance on macOS. Avoid
-    // downloading an unverified executable/installer for another platform.
-    if (platform !== 'darwin' || !['arm64', 'x64'].includes(arch)) throw failure('CLAUDE_CODE_PLATFORM_UNSUPPORTED');
+    // Only targets with a defined verification; never an installer script.
+    const kind = TARGETS[`${platform}-${arch}`];
+    if (!kind) throw failure('CLAUDE_CODE_PLATFORM_UNSUPPORTED');
     abort(signal);
     const controller = new AbortController();
     const cancelled = () => controller.abort(failure('CLAUDE_CODE_DOWNLOAD_CANCELLED'));
@@ -84,7 +100,7 @@ export function createClaudeNativeDownloader({ baseURL = CLAUDE_RELEASE_BASE, tl
       agent = proxyAgent(proxyUrl, controller.signal);
       if (typeof destination !== 'string' || !path.isAbsolute(destination) || /[\0\r\n]/.test(destination)) throw failure('CLAUDE_CODE_DOWNLOAD_FAILED');
       const parent = path.dirname(destination), info = await lstat(parent);
-      if (!info.isDirectory() || info.isSymbolicLink() || info.mode & 0o022 || await realpath(parent) !== parent) throw failure('CLAUDE_CODE_DOWNLOAD_FAILED');
+      if (!info.isDirectory() || info.isSymbolicLink() || writableByOthers(info) || await realpath(parent) !== parent) throw failure('CLAUDE_CODE_DOWNLOAD_FAILED');
       report({ phase: 'metadata' });
       const version = (await metadata('latest', 256)).trim();
       if (version.length > 80 || !VERSION.test(version)) throw failure('CLAUDE_CODE_DOWNLOAD_INTEGRITY_FAILED');
@@ -115,7 +131,9 @@ export function createClaudeNativeDownloader({ baseURL = CLAUDE_RELEASE_BASE, tl
       if (receivedBytes !== entry.size || hash.digest('hex') !== entry.checksum) throw failure('CLAUDE_CODE_DOWNLOAD_INTEGRITY_FAILED');
       await file.sync(); await file.close(); file = null;
       report({ phase: 'verifying', version, receivedBytes, totalBytes: entry.size });
-      await verifySignature(destination, { signal: controller.signal }); check();
+      if (kind === 'darwin') await verifySignature(destination, { signal: controller.signal });
+      else await verifyLinuxExecutable(destination);
+      check();
       complete = true;
       return { version, checksum: entry.checksum, size: entry.size };
     } catch (error) {

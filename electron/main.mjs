@@ -873,7 +873,8 @@ async function initializeDesktopServices({ checkOpen }) {
       manifestPath: path.join(app.isPackaged ? process.resourcesPath : path.join(root, 'build'), 'wsl-rootfs', 'envara-wsl-rootfs-amd64.json') }) : null;
     terminal = new TerminalService({
       dataDir,
-      ...(wslDistro ? { networkFence: new TerminalWslFence({ distro: wslDistro, environments: new WslEnvironmentManager({ distro: wslDistro }) }) } : {}),
+      ...(wslDistro ? { networkFence: new TerminalWslFence({ distro: wslDistro, environments: new WslEnvironmentManager({ distro: wslDistro }),
+        tempDir: path.join(dataDir, 'wsl-staging') }) } : {}),
       diagnostics: runtimeDiagnostics, getTheme: () => getTerminalTheme(appearance.snapshot().effective),
       linkChannel,
       sshManager: new TerminalSshManager({ dataDir, hostHome: app.getPath('home'), passwordStorage: safeStorage,

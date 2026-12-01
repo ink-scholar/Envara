@@ -17,6 +17,7 @@ export const ENVARA_FILES = Object.freeze([
   [manifest => manifest.envara?.mihomo?.sha256, '/opt/envara/mihomo'],
   [manifest => manifest.envara?.wslConf, '/etc/wsl.conf'],
   [manifest => manifest.envara?.profile, '/etc/profile.d/envara.sh'],
+  [manifest => manifest.envara?.claudeWrapper, '/opt/envara/bin/claude'],
 ]);
 export function envaraFileDigests(manifest) {
   return Object.fromEntries(ENVARA_FILES.map(([digest, file]) => [file, digest(manifest)]));
@@ -30,7 +31,7 @@ trap 'rm -rf "$stage"' EXIT
 tar -xzf - -C "$stage" ./opt/envara ./etc/wsl.conf ./etc/profile.d/envara.sh
 cd "$stage"
 printf '%s' "$1" | sha256sum --quiet -c -
-for f in opt/envara/envctl opt/envara/envara-wsl-agent opt/envara/mihomo etc/wsl.conf etc/profile.d/envara.sh; do
+for f in opt/envara/envctl opt/envara/envara-wsl-agent opt/envara/mihomo opt/envara/bin/claude etc/wsl.conf etc/profile.d/envara.sh; do
   mkdir -p "/$(dirname "$f")"
   cp -p "$f" "/$f.envara-new"
   chown 0:0 "/$f.envara-new"
@@ -107,6 +108,20 @@ export class WslDistro {
     });
   }
 
+  /** A root command in the distro with `file` streamed to its stdin; resolves { code, stdout, stderr } as text. */
+  runWithFile(command, file, { timeoutMs = 600000 } = {}) {
+    return new Promise((resolve, reject) => {
+      const child = this.spawnImpl(this.executable, rootArgs(this.name, command), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: this.environment });
+      const out = [], err = [];
+      const timer = setTimeout(() => { child.kill(); reject(codeError('WSL 没有及时响应。', 'WSL_TIMEOUT')); }, timeoutMs);
+      child.stdout.on('data', d => out.push(d)); child.stderr.on('data', d => err.push(d));
+      child.on('error', error => { clearTimeout(timer); reject(codeError('无法运行 WSL。', 'WSL_UNAVAILABLE', error.message)); });
+      child.on('close', code => { clearTimeout(timer); resolve({ code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }); });
+      child.stdin.on('error', () => {});
+      createReadStream(file).on('error', () => child.stdin.destroy()).pipe(child.stdin);
+    });
+  }
+
   /** A long-running root command in the distro, stdio as pipes. */
   spawn(command) {
     return this.spawnImpl(this.executable, rootArgs(this.name, command), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: this.environment });
@@ -178,16 +193,7 @@ export class WslDistro {
     const manifest = await this.manifest();
     if (await fileSha256(this.rootfsPath) !== manifest.rootfs.sha256) throw codeError('Linux 隔离环境文件校验失败。', 'WSL_ROOTFS_INVALID');
     const checks = Object.entries(envaraFileDigests(manifest)).map(([file, digest]) => `${digest}  .${file}`).join('\n') + '\n';
-    const result = await new Promise((resolve, reject) => {
-      const child = this.spawnImpl(this.executable, rootArgs(this.name, ['/bin/sh', '-c', UPDATE_SCRIPT, 'envara-update', checks]),
-        { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: this.environment });
-      const err = [];
-      child.stderr.on('data', d => err.push(d)); child.stdout.resume();
-      child.on('error', error => reject(codeError('无法运行 WSL。', 'WSL_UNAVAILABLE', error.message)));
-      child.on('close', code => resolve({ code, stderr: Buffer.concat(err).toString('utf8') }));
-      child.stdin.on('error', () => {});
-      createReadStream(this.rootfsPath).on('error', () => child.stdin.destroy()).pipe(child.stdin);
-    });
+    const result = await this.runWithFile(['/bin/sh', '-c', UPDATE_SCRIPT, 'envara-update', checks], this.rootfsPath);
     if (result.code !== 0) {
       console.warn(`Envara Linux environment update failed: ${result.stderr.trim().slice(0, 600)}`);
       throw codeError('更新 Linux 隔离环境失败。', 'WSL_UPDATE_FAILED');

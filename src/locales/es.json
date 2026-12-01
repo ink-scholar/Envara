@@ -1135,5 +1135,13 @@
   "这个版本的 Envara 带来了新的组件。更新前，终端不会在其中启动。": "Esta versión de Envara incluye componentes nuevos. Hasta que actualice, los terminales no se iniciarán en él.",
   "更新…": "Actualizar…",
   "更新 Linux 隔离环境失败。": "No se pudo actualizar el entorno Linux aislado.",
-  "Linux 隔离环境尚未设置。": "El entorno Linux aislado aún no está configurado."
+  "Linux 隔离环境尚未设置。": "El entorno Linux aislado aún no está configurado.",
+  "Claude Code 会话需要先更新 Linux 隔离环境。": "Las sesiones de Claude Code requieren actualizar primero el entorno Linux aislado.",
+  "Claude Code 会话需要先设置 Linux 隔离环境。": "Las sesiones de Claude Code requieren configurar primero el entorno Linux aislado.",
+  "首次打开时，会经此环境的网络下载 Claude Code 官方版本，安装到此环境的 Linux 家目录。": "La primera vez, se descarga la compilación oficial de Claude Code a través de la red de este entorno y se instala en su carpeta personal de Linux.",
+  "Linux 隔离环境中的 Claude Code 只能经网络下载官方版本。": "En el entorno Linux aislado, Claude Code solo se puede instalar descargando la compilación oficial.",
+  "无法在 Linux 隔离环境中安装 Claude Code。": "No se pudo instalar Claude Code en el entorno Linux aislado.",
+  "无法删除此登录档案在 Linux 隔离环境中的资料。": "No se pudieron eliminar los datos de este perfil de inicio de sesión en el entorno Linux aislado.",
+  "Claude 登录档案无效。": "El perfil de inicio de sesión de Claude no es válido.",
+  "Claude Code 隐私设置无效。": "La configuración de privacidad de Claude Code no es válida."
 }

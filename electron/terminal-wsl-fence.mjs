@@ -4,7 +4,11 @@
 // Mihomo's TUN to the environment's route over the wsl.exe channel, so tools
 // that ignore proxy settings, raw DNS and UDP have no way out. Only the chosen
 // Windows folder is visible (drvfs, inside the environment's mount namespace).
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { downloadClaudeNative } from './claude-code-download.mjs';
 import { ENVCTL, rootArgs } from './wsl-distro.mjs';
 import { routeFromProxyUrl } from './wsl-route.mjs';
 import { wslEnvironmentName } from './wsl-environment.mjs';
@@ -24,10 +28,21 @@ export function wslTimezone(timezone) {
   return timezone;
 }
 
+export function claudeAccount(accountId) {
+  if (typeof accountId !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(accountId)) throw codeError('Claude 登录档案无效。', 'CLAUDE_ACCOUNT_INVALID');
+  return accountId;
+}
+export function claudePrivacy(privacy) {
+  const mode = typeof privacy === 'string' ? privacy : privacy?.mode ?? 'standard';
+  if (!['off', 'standard', 'strict'].includes(mode)) throw codeError('Claude Code 隐私设置无效。', 'CLAUDE_CODE_INVALID_CONFIGURATION');
+  return mode;
+}
+
 export class TerminalWslFence {
-  constructor({ distro, environments }) {
+  constructor({ distro, environments, downloadClaude = downloadClaudeNative, tempDir = os.tmpdir() }) {
     if (!distro || !environments) throw new TypeError('TerminalWslFence needs a distro and an environment manager.');
     this.distro = distro; this.environments = environments;
+    this.downloadClaude = downloadClaude; this.tempDir = tempDir;
     this.kind = 'wsl';
   }
 
@@ -101,6 +116,46 @@ export class TerminalWslFence {
     });
   }
 
+  /** The environment's own Claude Code installation: { installed, version }. */
+  async claudeStatus(profileId) {
+    const result = await this.distro.run(rootArgs(this.distro.name, [ENVCTL, 'claude-status', wslEnvironmentName(profileId)]), { timeoutMs: 60000 });
+    const match = /^claude (\S+)$/m.exec(result.stdout.toString('utf8'));
+    if (result.code !== 0 || !match) throw codeError('无法读取 Claude 安装状态，请重试。', 'CLAUDE_CODE_INSTALLATION_INVALID');
+    return match[1] === 'none' ? { installed: false, version: null } : { installed: true, version: match[1] };
+  }
+
+  /** Reuses the environment's installation, or downloads the official
+   *  linux-x64 build through the environment's own route, checks it against
+   *  the release manifest, and installs it as the environment's uid. */
+  async installClaude({ profileId, proxyUrl, signal, onProgress }) {
+    const current = await this.claudeStatus(profileId);
+    if (current.installed) return current;
+    // Staged in Envara's own data directory: %TEMP% can be an 8.3 short path.
+    await mkdir(this.tempDir, { recursive: true });
+    const staged = path.join(this.tempDir, `envara-claude-${randomUUID()}`);
+    try {
+      const { version } = await this.downloadClaude({ destination: staged, proxyUrl, signal, onProgress, platform: 'linux', arch: 'x64' });
+      if (signal?.aborted) throw codeError('终端启动已取消。', 'TERMINAL_START_CANCELLED');
+      onProgress?.({ phase: 'installing', version });
+      const result = await this.distro.runWithFile([ENVCTL, 'install-claude', wslEnvironmentName(profileId), version], staged, { timeoutMs: 300000 });
+      if (result.code !== 0) {
+        console.warn(`Envara Linux environment Claude install failed: ${result.stderr.trim().slice(0, 400)}`);
+        throw codeError('无法在 Linux 隔离环境中安装 Claude Code。', 'CLAUDE_CODE_INSTALL_FAILED');
+      }
+    } finally { await rm(staged, { force: true }); }
+    const installed = await this.claudeStatus(profileId);
+    if (!installed.installed) throw codeError('无法在 Linux 隔离环境中安装 Claude Code。', 'CLAUDE_CODE_INSTALL_FAILED');
+    return installed;
+  }
+
+  /** Deletes one login profile's config directory inside the environment. */
+  async removeClaudeAccount(profileId, accountId) {
+    if (!(await this.distro.status()).installed) return false;
+    const result = await this.distro.run(rootArgs(this.distro.name, [ENVCTL, 'claude-account-remove', wslEnvironmentName(profileId), accountId]), { timeoutMs: 60000 });
+    if (result.code !== 0) throw codeError('无法删除此登录档案在 Linux 隔离环境中的资料。', 'CLAUDE_ACCOUNT_DELETE_FAILED');
+    return true;
+  }
+
   exclusive(operation) {
     const run = (this.queue ?? Promise.resolve()).then(operation);
     this.queue = run.catch(() => {});
@@ -109,15 +164,17 @@ export class TerminalWslFence {
 
   /** Same contract as the macOS fence: a launch that only reaches the route.
    *  `release` must run after the shell has exited. */
-  async wrap(_hostShell, { routePort, endpoint, profileId, cwd, timezone, onFailure } = {}) {
+  async wrap(_hostShell, { routePort, endpoint, profileId, cwd, timezone, onFailure, claude = null } = {}) {
     if (!routePort || !endpoint) throw codeError('Linux 隔离环境需要本机代理线路。', 'TERMINAL_NETWORK_FENCE_UNAVAILABLE');
     const route = routeFromProxyUrl(endpoint);
     if (route.port !== routePort || !['127.0.0.1', '::1'].includes(route.host)) throw codeError('Linux 隔离环境需要本机代理线路。', 'TERMINAL_NETWORK_FENCE_UNAVAILABLE');
     const folder = wslWorkingFolder(cwd), zone = wslTimezone(timezone);
+    // A Claude Code session: that login profile's config and the privacy mode.
+    const session = claude ? [claudeAccount(claude.accountId), claudePrivacy(claude.privacy)] : [];
     const lease = await this.environments.acquire(profileId, route, { onFailure });
     return {
       executable: this.distro.executable,
-      args: rootArgs(this.distro.name, [ENVCTL, 'exec', lease.name, zone, folder]),
+      args: rootArgs(this.distro.name, [ENVCTL, 'exec', lease.name, zone, folder, ...session]),
       environment: { ...this.distro.environment },
       release: lease.release,
       wsl: true,

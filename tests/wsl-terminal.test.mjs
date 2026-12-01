@@ -116,12 +116,12 @@ function fakeSpawn(answer) {
   return { spawn, calls };
 }
 
-const ENVARA = ['/opt/envara/envctl', '/opt/envara/envara-wsl-agent', '/opt/envara/mihomo', '/etc/wsl.conf', '/etc/profile.d/envara.sh'];
+const ENVARA = ['/opt/envara/envctl', '/opt/envara/envara-wsl-agent', '/opt/envara/mihomo', '/etc/wsl.conf', '/etc/profile.d/envara.sh', '/opt/envara/bin/claude'];
 const digest = text => createHash('sha256').update(text).digest('hex');
 function rootfsManifest(rootfsSha, files) {
-  const [envctl, agent, mihomo, wslConf, profile] = ENVARA.map(file => digest(files[file]));
+  const [envctl, agent, mihomo, wslConf, profile, claudeWrapper] = ENVARA.map(file => digest(files[file]));
   return { schema: 'envara.wsl-rootfs', schemaVersion: 1, rootfs: { sha256: rootfsSha },
-    envara: { envctl: { version: 2, sha256: envctl }, agent: { sha256: agent }, mihomo: { sha256: mihomo }, wslConf, profile } };
+    envara: { envctl: { version: 2, sha256: envctl }, agent: { sha256: agent }, mihomo: { sha256: mihomo }, wslConf, profile, claudeWrapper } };
 }
 /** A distro stand-in whose Envara files can drift and be updated. */
 function driftingDistro(dir, bundledFiles) {
@@ -181,7 +181,7 @@ test('an update replaces only Envara\'s files, from the bundled rootfs, then res
   state.installed = true;
   state.files = Object.fromEntries(ENVARA.map(file => [file, `old ${file}`]));
   const distro = new WslDistro({ executable: 'wsl.exe', installDir: path.join(dir, 'distro'), rootfsPath, manifestPath, spawn, environment: {} });
-  assert.equal((await distro.outdatedFiles()).length, 5);
+  assert.equal((await distro.outdatedFiles()).length, 6);
   assert.deepEqual(await distro.update(), { version: 2 });
   const update = calls.find(call => call.args.includes('envara-update'));
   assert.deepEqual(update.args.slice(0, 8), ['-d', 'Envara', '-u', 'root', '--exec', '/bin/sh', '-c', UPDATE_SCRIPT]);

@@ -10,10 +10,20 @@
 #       namespace; own uid), run the channel agent on stdin/stdout, and tear
 #       everything of NAME down when the agent ends. Envara closing the pipe,
 #       crashing or killing wsl.exe all end the agent.
-#   envctl exec NAME TZ [WINDOWS_DIR]
+#   envctl exec NAME TZ [WINDOWS_DIR [ACCOUNT PRIVACY]]
 #       One terminal: wait for NAME, mount WINDOWS_DIR (drvfs) inside NAME's
-#       mount namespace if given, and start a login shell there as NAME's uid
-#       with an environment Envara fully controls.
+#       mount namespace if given (an empty WINDOWS_DIR means the home), and
+#       start a login shell there as NAME's uid with an environment Envara
+#       fully controls. ACCOUNT and PRIVACY make it a Claude Code session:
+#       that login profile's own config directory, Envara's claude wrapper
+#       first on PATH, and the privacy mode's telemetry settings.
+#   envctl install-claude NAME VERSION
+#       Install the Claude Code build on stdin (already verified by Envara) as
+#       NAME's own installation, the way the official installer lays it out.
+#   envctl claude-status NAME
+#       Print `claude VERSION` or `claude none`.
+#   envctl claude-account-remove NAME ACCOUNT
+#       Delete one login profile's config directory.
 #   envctl purge NAME
 #       Delete everything NAME keeps (home with its sign-ins, account, config);
 #       refused while NAME runs. Envara calls it when the environment is deleted.
@@ -23,7 +33,7 @@ set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
-VERSION=2
+VERSION=3
 AGENT=/opt/envara/envara-wsl-agent
 MIHOMO=/opt/envara/mihomo
 FIRST_UID=2001   # WSLg owns uid 1000's runtime directory; environments never use it.
@@ -41,6 +51,15 @@ valid_windir() {
   case $1 in [A-Za-z]:\\*) ;; *) return 1 ;; esac
   case $1 in *\\..\\*|*\\..|*\\.\\*|*/*) return 1 ;; esac
   [ "$(printf '%s' "$1" | tr -d '\000-\037\177')" = "$1" ]
+}
+
+valid_account() { [ ${#1} -ge 1 ] && [ ${#1} -le 96 ] && case $1 in *[!A-Za-z0-9_-]*) false ;; *) true ;; esac; }
+valid_version() { printf '%s' "$1" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' && [ ${#1} -le 80 ]; }
+# Anything inside NAME's home runs as NAME's uid: the home belongs to that
+# user, and root following paths there could be led elsewhere by a symlink.
+as_env() {
+  setpriv --reuid="$UID_N" --regid="$UID_N" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+    env -i HOME="$DATA/home" PATH=/usr/bin:/bin "$@"
 }
 
 setvars() {
@@ -158,7 +177,13 @@ serve() {
 exec_shell() {
   setvars "$1"
   valid_tz "$2" || die "invalid time zone"
-  TZ_N=$2 WIN=${3-}
+  TZ_N=$2 WIN=${3-} ACCOUNT=${4-} PRIVACY=${5-}
+  claude=
+  if [ -n "$ACCOUNT" ]; then
+    valid_account "$ACCOUNT" || die "invalid Claude login profile"
+    case $PRIVACY in off|standard|strict) ;; *) die "invalid privacy mode" ;; esac
+    claude=1
+  fi
   i=0
   until [ -f "$RUN/up" ]; do i=$((i + 1)); [ $i -le 200 ] || die "environment is not running"; sleep 0.1; done
   admin=$(cat "$RUN/holder.pid") user=$(cat "$RUN/userholder.pid") UID_N=$(cat "$DATA/uid")
@@ -176,11 +201,56 @@ exec_shell() {
       mount -t drvfs "$2" "$1" -o "uid=$3,gid=$3,umask=022"' - "$dir" "$WIN" "$UID_N" \
       || die "cannot open the Windows folder"
   fi
+  set --
+  if [ -n "$claude" ]; then
+    as_env sh -ec 'umask 077; mkdir -p "$HOME/.envara/claude/$1/anthropic"' - "$ACCOUNT" || die "cannot prepare the Claude login profile"
+    config=/home/env/.envara/claude/$ACCOUNT
+    on() { [ "$PRIVACY" = off ] && echo "" || echo 1; }
+    set -- CLAUDE_CONFIG_DIR="$config" ANTHROPIC_CONFIG_DIR="$config/anthropic" ENVARA_CLAUDE_SESSION=1 \
+      DISABLE_AUTOUPDATER=1 DO_NOT_TRACK="$(on)" DISABLE_TELEMETRY="$(on)" DISABLE_ERROR_REPORTING="$(on)" \
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="$([ "$PRIVACY" = strict ] && echo 1)"
+  fi
   exec nsenter --net="/run/netns/$NS" --mount="/proc/$user/ns/mnt" -- \
     env -i HOME=/home/env USER="$U" LOGNAME="$U" SHELL=/bin/bash TERM=xterm-256color COLORTERM=truecolor \
-      LANG=C.UTF-8 TZ="$TZ_N" PATH=/home/env/.local/bin:/usr/local/bin:/usr/bin:/bin \
+      LANG=C.UTF-8 TZ="$TZ_N" PATH=/home/env/.local/bin:/usr/local/bin:/usr/bin:/bin "$@" \
     setpriv --reuid="$UID_N" --regid="$UID_N" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
     /bin/sh -c 'cd "$1" && exec /bin/bash --login' - "$dir"
+}
+
+install_claude() {
+  setvars "$1"
+  valid_version "$2" || die "invalid Claude Code version"
+  ensure_account
+  as_env sh -ec '
+    umask 022
+    v=$HOME/.local/share/claude/versions
+    mkdir -p "$v" "$HOME/.local/bin"
+    tmp=$(mktemp "$v/.envara-install.XXXXXX")
+    cat > "$tmp"
+    chmod 755 "$tmp"
+    mv -f "$tmp" "$v/$1"
+    ln -sfn "/home/env/.local/share/claude/versions/$1" "$HOME/.local/bin/claude"' - "$2" || die "cannot install Claude Code"
+  echo "installed $2"
+}
+
+claude_status() {
+  setvars "$1"
+  [ -f "$DATA/uid" ] || { echo "claude none"; return; }
+  UID_N=$(cat "$DATA/uid")
+  as_env sh -c '
+    target=$(readlink "$HOME/.local/bin/claude" 2>/dev/null) || { echo "claude none"; exit 0; }
+    version=${target##*/}
+    case $target in /home/env/.local/share/claude/versions/*) ;; *) echo "claude none"; exit 0 ;; esac
+    if [ -f "$HOME/.local/share/claude/versions/$version" ] && [ -x "$HOME/.local/share/claude/versions/$version" ]; then echo "claude $version"; else echo "claude none"; fi'
+}
+
+claude_account_remove() {
+  setvars "$1"
+  valid_account "$2" || die "invalid Claude login profile"
+  [ -f "$DATA/uid" ] || return 0
+  UID_N=$(cat "$DATA/uid")
+  as_env rm -rf "$DATA/home/.envara/claude/$2"
+  echo removed
 }
 
 purge() {
@@ -196,7 +266,10 @@ purge() {
 case ${1-} in
   version) [ $# -eq 1 ] || die usage; echo "envctl $VERSION" ;;
   serve) [ $# -eq 2 ] || die usage; serve "$2" ;;
-  exec) [ $# -eq 3 ] || [ $# -eq 4 ] || die usage; exec_shell "$2" "$3" "${4-}" ;;
+  exec) case $# in 3|4) exec_shell "$2" "$3" "${4-}" ;; 6) exec_shell "$2" "$3" "$4" "$5" "$6" ;; *) die usage ;; esac ;;
+  install-claude) [ $# -eq 3 ] || die usage; install_claude "$2" "$3" ;;
+  claude-status) [ $# -eq 2 ] || die usage; claude_status "$2" ;;
+  claude-account-remove) [ $# -eq 3 ] || die usage; claude_account_remove "$2" "$3" ;;
   purge) [ $# -eq 2 ] || die usage; purge "$2" ;;
-  *) die "usage: envctl version | serve NAME | exec NAME TZ [WINDOWS_DIR] | purge NAME" ;;
+  *) die "usage: envctl version | serve NAME | exec NAME TZ [WINDOWS_DIR [ACCOUNT PRIVACY]] | install-claude NAME VERSION | claude-status NAME | claude-account-remove NAME ACCOUNT | purge NAME" ;;
 esac

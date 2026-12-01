@@ -17,8 +17,13 @@ export function TerminalSessionChooser({ t, systemPlatform = null, newSession, s
   chooseNewSessionDirectory, confirmNewSession, closeSession, onFocusAccountSession,
   linuxEnvironment = null, linuxRemovable = false, onLinuxEnvironment = null, onLinuxRetry = null }) {
   const claude = newSession.kind === CLAUDE_SESSION;
-  // Claude Code sessions are macOS-only; an unknown platform (preview) keeps the choice.
-  const claudeSupported = !systemPlatform || systemPlatform === 'darwin';
+  // Claude Code sessions: macOS natively, Windows inside a set-up and current
+  // Linux environment; an unknown platform (preview) keeps the choice.
+  const windowsLinux = systemPlatform === 'win32';
+  const linuxReady = windowsLinux && linuxEnvironment?.status === 'ready' && linuxEnvironment.installed && !linuxEnvironment.outdated;
+  const claudeSupported = !systemPlatform || systemPlatform === 'darwin' || linuxReady;
+  const claudeUnavailableNote = !windowsLinux ? 'Claude Code 会话目前仅支持 macOS。'
+    : linuxEnvironment?.installed && linuxEnvironment.outdated ? 'Claude Code 会话需要先更新 Linux 隔离环境。' : 'Claude Code 会话需要先设置 Linux 隔离环境。';
   const manageOnly = newSession.manageAccount === true;
   const availableNetworks = sessionNetworks(networks, newSession.kind);
   const network = availableNetworks.find(item => item.id === newSession.networkId);
@@ -44,14 +49,15 @@ export function TerminalSessionChooser({ t, systemPlatform = null, newSession, s
   return <div className={`terminal-new-session ${manageOnly ? 'terminal-manage-account' : ''}`} role="dialog" aria-modal="false" aria-label={t(manageOnly ? '管理登录档案' : '新建终端')}>
     <div className="terminal-new-session-head"><strong>{t(manageOnly ? '管理登录档案' : '新建终端')}</strong><button className="terminal-icon-button" aria-label={t(opening && claude ? '取消安装' : '取消')} disabled={!!pending && (!startingSession || !!cancellingSessionId)} onClick={cancelCreation}><X size={14} /></button></div>
     {!manageOnly && <>
-    <div className="terminal-session-kind" role="group" aria-label={t('会话类型')}><button disabled={!!pending} aria-pressed={!claude} onClick={() => setNewSession(changeSessionKind(networks, newSession, 'shell', activeProfileId))}>{t('普通终端')}</button><button disabled={!!pending || !claudeSupported} title={claudeSupported ? undefined : t('Claude Code 会话目前仅支持 macOS。')} aria-pressed={claude} onClick={() => setNewSession(changeSessionKind(networks, newSession, CLAUDE_SESSION, activeProfileId))}>Claude Code</button></div>
-    {!claudeSupported && <p className="terminal-claude-note">{t('Claude Code 会话目前仅支持 macOS。')}</p>}
+    <div className="terminal-session-kind" role="group" aria-label={t('会话类型')}><button disabled={!!pending} aria-pressed={!claude} onClick={() => setNewSession(changeSessionKind(networks, newSession, 'shell', activeProfileId))}>{t('普通终端')}</button><button disabled={!!pending || !claudeSupported} title={claudeSupported ? undefined : t(claudeUnavailableNote)} aria-pressed={claude} onClick={() => setNewSession(changeSessionKind(networks, newSession, CLAUDE_SESSION, activeProfileId))}>Claude Code</button></div>
+    {!claudeSupported && !claude && <p className="terminal-claude-note">{t(claudeUnavailableNote)}</p>}
     {claude && <p className="terminal-claude-note"><strong>{t('进入终端后运行 claude。')}</strong></p>}
     {claude && !availableNetworks.length && <div className="terminal-new-session-error">{t('先添加网络出口，并为它创建一个境舱浏览器。')}</div>}
     <label><span>{t('网络出口')}</span><select value={network?.id || ''} disabled={!!pending || !availableNetworks.length} onChange={event => { const next = availableNetworks.find(item => item.id === event.target.value); if (next) setNewSession({ ...newSession, networkId: next.id, browserId: defaultBrowser(next), error: '' }); }}>{availableNetworks.map(item => <option key={item.id} value={item.id}>{item.name || t('本机网络')}</option>)}</select>
       <small className="terminal-new-session-egress">{egress?.ip ? [egress.ip, egress.country || egress.countryCode, egress.timezone].filter(Boolean).join(' · ') : t('出口待识别')}</small></label>
     <label><span>{t('浏览器')}</span><select value={newSession.browserId || ''} disabled={!!pending || !network} onChange={event => setNewSession({ ...newSession, browserId: event.target.value, error: '' })}>{(network?.profiles ?? []).map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}{!claude && <option value={SYSTEM_BROWSER}>{`${t('系统默认浏览器')} · ${t('不经过境舱网络')}`}</option>}</select></label>
-    {claude && !claudeInstallation.installed && <div className="terminal-account-field terminal-install-source">{installationLoading ? <small role="status">{t('正在检查 Claude 安装…')}</small> : claudeInstallation.status === 'error' ? <div className="terminal-account-error" role="status"><span>{t(claudeInstallation.error)}</span><button className="terminal-text-button" onClick={() => setInstallationReload(value => value + 1)}>{t('重试')}</button></div> : <label><span>{t('Claude 安装')}</span><select value={newSession.installSource || 'download'} disabled={!!pending} onChange={event => setNewSession(value => ({ ...value, installSource: event.target.value, error: '' }))}><option value="download">{t('下载（推荐）')}</option><option value="local">{t('复制本机程序')}</option></select></label>}{!installationLoading && claudeInstallation.status === 'ready' && newSession.installSource === 'local' && <small>{t('只复制程序，登录档案仍独立。')}</small>}</div>}
+    {claude && windowsLinux && !claudeInstallation.installed && <p className="terminal-claude-note">{t(claudeInstallation.profileId !== host?.id || claudeInstallation.status === 'loading' ? '正在检查 Claude 安装…' : '首次打开时，会经此环境的网络下载 Claude Code 官方版本，安装到此环境的 Linux 家目录。')}</p>}
+    {claude && !windowsLinux && !claudeInstallation.installed && <div className="terminal-account-field terminal-install-source">{installationLoading ? <small role="status">{t('正在检查 Claude 安装…')}</small> : claudeInstallation.status === 'error' ? <div className="terminal-account-error" role="status"><span>{t(claudeInstallation.error)}</span><button className="terminal-text-button" onClick={() => setInstallationReload(value => value + 1)}>{t('重试')}</button></div> : <label><span>{t('Claude 安装')}</span><select value={newSession.installSource || 'download'} disabled={!!pending} onChange={event => setNewSession(value => ({ ...value, installSource: event.target.value, error: '' }))}><option value="download">{t('下载（推荐）')}</option><option value="local">{t('复制本机程序')}</option></select></label>}{!installationLoading && claudeInstallation.status === 'ready' && newSession.installSource === 'local' && <small>{t('只复制程序，登录档案仍独立。')}</small>}</div>}
     </>}
     {claude && <div className="terminal-account-field">
       {!manageOnly && <>
@@ -92,7 +98,7 @@ export function TerminalSessionChooser({ t, systemPlatform = null, newSession, s
       <div><dt>{t('官方隐私设置')}</dt><dd>{t({ off: '停用', standard: '标准', strict: '严格' }[privacyMode] ?? '标准')}<small>{t({ off: '不额外关闭遥测与错误上报。', standard: '关闭遥测与错误上报。', strict: '同时关闭非必要网络请求。' }[privacyMode] ?? '关闭遥测与错误上报。')}</small>{privacyMode !== 'off' && <small className="terminal-claude-privacy-note">{t('关闭遥测可能影响 Remote Control 等功能。')}</small>}</dd></div>
     </dl><p>{t('内置浏览器工具绑定所选浏览器；支持此境舱的自定义 MCP。会话内关闭自动更新。')}</p></details>}
     </>}
-    {!manageOnly && !claude && systemPlatform === 'win32' && linuxEnvironment && network && network.id !== 'direct'
+    {!manageOnly && windowsLinux && linuxEnvironment && network && network.id !== 'direct'
       && <TerminalLinuxEnvironment t={t} state={linuxEnvironment} pending={pending} removable={linuxRemovable} onAction={onLinuxEnvironment} onRetry={onLinuxRetry} />}
     {newSession.error && <div className="terminal-new-session-error">{t(newSession.error)}{newSession.keychainDiagnostic && <code className="terminal-keychain-diagnostic">{newSession.keychainDiagnostic}</code>}</div>}
     {opening && <div className="terminal-install-progress" role="status"><div><ArrowsClockwise className="spin" size={14} /><span>{t(installation?.label || '准备中…')}</span>{installation?.percent != null && <strong>{installation.percent}%</strong>}</div>{installation?.percent != null && <progress max="100" value={installation.percent} />}</div>}

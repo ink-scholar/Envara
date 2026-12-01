@@ -870,3 +870,21 @@ test('Windows: Claude Code sessions need a set-up Linux environment and only tak
   await plain.service.setDirectory({ id: 'profile_a', path: plain.cwd });
   await assert.rejects(plain.service.create({ id: 'profile_a', kind: 'claude-code', browserProfileId: 'profile_a' }), { code: 'CLAUDE_CODE_UNSUPPORTED_PLATFORM' });
 });
+
+test('a link clicked in a running terminal opens through the environment\'s link route; nothing else does', async t => {
+  const opened = [];
+  const f = await fixture(t, { openLink: async request => { opened.push(request); return { opened: 'environment' }; } });
+  await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
+  const session = await f.service.create({ id: 'profile_a' });
+  assert.deepEqual(await f.service.openSessionLink({ sessionId: session.sessionId, url: 'https://claude.ai/oauth/authorize?code=true&x=1' }), { opened: 'environment' });
+  assert.deepEqual(opened, [{ profileId: 'profile_a', url: 'https://claude.ai/oauth/authorize?code=true&x=1' }]);
+  for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'https://user:pass@example.com/', 'not a url', 'https://' + 'a'.repeat(9000)])
+    await assert.rejects(f.service.openSessionLink({ sessionId: session.sessionId, url }), { code: 'LINK_INVALID' }, url.slice(0, 20));
+  await f.service.close({ sessionId: session.sessionId });
+  await assert.rejects(f.service.openSessionLink({ sessionId: session.sessionId, url: 'https://example.com/' }));
+  assert.equal(opened.length, 1);
+  const plain = await fixture(t);
+  await plain.service.setDirectory({ id: 'profile_a', path: plain.cwd });
+  const other = await plain.service.create({ id: 'profile_a' });
+  await assert.rejects(plain.service.openSessionLink({ sessionId: other.sessionId, url: 'https://example.com/' }), { code: 'TERMINAL_LINK_UNAVAILABLE' });
+});

@@ -7,7 +7,7 @@ const bootstrapReads = new Set(['snapshot', 'terminalSnapshot']);
 const terminalProfileMethods = new Set(['renameSavedTerminal', 'removeSavedTerminal', 'reopenSavedTerminal', 'setSavedTerminalPinned', 'moveSavedTerminal', 'chooseWorkspaceDirectory', 'pickTerminalDirectory', 'setTerminalLinkBrowser',
   'openTerminal', 'openTerminalWindow', 'listClaudeAccounts', 'createClaudeAccount', 'renameClaudeAccount', 'deleteClaudeAccount', 'claudeInstallationStatus',
   'listTerminalSshConnections', 'prepareTerminalSshIdentity', 'prepareTerminalSshPassword', 'setTerminalSshPassword', 'forgetTerminalSshPassword', 'saveTerminalSshConnection', 'removeTerminalSshConnection']);
-const terminalSessionMethods = new Set(['duplicateTerminal', 'writeTerminal', 'resizeTerminal', 'closeTerminal', 'stageTerminalAttachments', 'cancelTerminalAttachments', 'commitTerminalAttachments']);
+const terminalSessionMethods = new Set(['openTerminalLink', 'duplicateTerminal', 'writeTerminal', 'resizeTerminal', 'closeTerminal', 'stageTerminalAttachments', 'cancelTerminalAttachments', 'commitTerminalAttachments']);
 
 async function assertTerminalScope(source, request, terminal) {
   if (request.method === 'terminalSnapshot') request.args = { ...request.args, id: source.profileId };

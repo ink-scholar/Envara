@@ -43,7 +43,14 @@ export function TerminalSession({ session, active, visible, autoFocus, focusRequ
       fontFamily: terminalFontFamily,
       disableStdin: session.status !== 'running' || !visibleRef.current,
       theme: getTerminalTheme(themeRef.current),
-      linkHandler: { activate: event => event.preventDefault(), allowNonHttpProtocols: false },
+      // A click on a link (e.g. Claude's sign-in link) opens it where this
+      // terminal's own programs open links: the environment's chosen browser.
+      linkHandler: { allowNonHttpProtocols: false, activate: (event, uri) => {
+        event.preventDefault();
+        if (typeof uri !== 'string' || !/^https?:\/\//i.test(uri)) return;
+        api.call('openTerminalLink', { sessionId: session.sessionId, url: uri })
+          .catch(error => { if (!disposed) onError(error.message || '链接未能打开，请复制链接。'); });
+      } },
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);

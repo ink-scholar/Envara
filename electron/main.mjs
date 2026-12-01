@@ -874,6 +874,8 @@ async function initializeDesktopServices({ checkOpen }) {
       manifestPath: path.join(app.isPackaged ? process.resourcesPath : path.join(root, 'build'), 'wsl-rootfs', 'envara-wsl-rootfs-amd64.json') }) : null;
     terminal = new TerminalService({
       dataDir,
+      // A click on a link in terminal output goes where the terminal's own programs send links.
+      openLink: request => reportLink(request, '终端'),
       ...(wslDistro ? (() => {
         // Claude Code sessions reach their browser broker over each environment's channel.
         const browserSessions = new WslBrowserSessions();

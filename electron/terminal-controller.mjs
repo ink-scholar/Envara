@@ -9,6 +9,7 @@ const identifier = (value) => {
 
 export const TERMINAL_METHODS = new Set(['terminalSnapshot', 'renameSavedTerminal', 'removeSavedTerminal', 'reopenSavedTerminal', 'chooseWorkspaceDirectory', 'pickTerminalDirectory', 'openTerminal', 'duplicateTerminal', 'writeTerminal', 'resizeTerminal', 'closeTerminal', 'setTerminalLinkBrowser', 'listClaudeAccounts', 'createClaudeAccount', 'renameClaudeAccount', 'deleteClaudeAccount', 'claudeInstallationStatus', 'listTerminalSshConnections', 'prepareTerminalSshIdentity', 'prepareTerminalSshPassword', 'setTerminalSshPassword', 'forgetTerminalSshPassword', 'saveTerminalSshConnection', 'removeTerminalSshConnection']);
 for (const method of ['setSavedTerminalPinned', 'moveSavedTerminal', 'stageTerminalAttachments', 'commitTerminalAttachments', 'cancelTerminalAttachments']) TERMINAL_METHODS.add(method);
+TERMINAL_METHODS.add('openTerminalLink');
 const LINUX_ENVIRONMENT_METHODS = new Set(['linuxEnvironmentStatus', 'setupLinuxEnvironment', 'updateLinuxEnvironment', 'removeLinuxEnvironment']);
 for (const method of LINUX_ENVIRONMENT_METHODS) TERMINAL_METHODS.add(method);
 const PROFILE_CONFIGURATION = new Set(['updateProfile', 'deleteProfile']);
@@ -266,6 +267,10 @@ export class TerminalController {
       return this.sshList(args.id);
     }
     if (method === 'writeTerminal') return this.terminal.write(args);
+    if (method === 'openTerminalLink') {
+      if (Object.keys(args).some(key => !['sessionId', 'url'].includes(key))) throw fail('终端参数格式无效。', 'VALIDATION_ERROR');
+      return this.terminal.openSessionLink({ sessionId: args.sessionId, url: args.url });
+    }
     if (['stageTerminalAttachments', 'commitTerminalAttachments', 'cancelTerminalAttachments'].includes(method)) {
       const keys = method === 'stageTerminalAttachments' ? ['sessionId', 'transferId', 'files'] : method === 'commitTerminalAttachments' ? ['sessionId', 'transferId', 'bracketedPaste'] : ['sessionId', 'transferId'];
       if (Object.keys(args).some(key => !keys.includes(key)) || method === 'commitTerminalAttachments' && typeof args.bracketedPaste !== 'boolean') throw fail('终端参数格式无效。', 'VALIDATION_ERROR');

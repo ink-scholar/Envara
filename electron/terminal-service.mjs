@@ -160,12 +160,17 @@ export class TerminalService {
     /* Links a fenced terminal asks to open come back through this channel and
      * are opened by the app, never by the host's default browser. */
     linkChannel = null, browserBroker = null, sshManager = null, resolveSshContext = resolveContext, claudeExecutableResolver = findClaudeExecutable, claudeInstaller = ensureClaudeInstallation, claudeKeychain = new ClaudeKeychainManager(), availableLocales = null,
-    getTheme = () => getTerminalTheme('dark'), diagnostics = null, claudePlatform = process.platform }) {
+    getTheme = () => getTerminalTheme('dark'), diagnostics = null, claudePlatform = process.platform,
+    /* Opens a link the user clicked in a terminal, the way the terminal's own
+     * programs open links (the environment's chosen browser). */
+    openLink = null }) {
     if (!path.isAbsolute(dataDir ?? '') || typeof resolveContext !== 'function') throw codeError('终端数据目录或环境解析器无效。');
     this.dataDir = path.resolve(dataDir);
     this.onEvent = onEvent;
     if (typeof getTheme !== 'function') throw codeError('终端外观配置无效。');
     this.getTheme = getTheme;
+    if (openLink != null && typeof openLink !== 'function') throw codeError('终端链接通道无效。');
+    this.openLink = openLink;
     this.diagnostics = diagnostics;
     this.resolveContext = resolveContext;
     if (typeof resolveSshContext !== 'function') throw codeError('SSH 网络解析器无效。', 'SSH_ROUTE_INVALID');
@@ -708,6 +713,16 @@ export class TerminalService {
       session.browserRevocation.catch(() => {});
     }
     this.revokeSsh(session);
+  }
+  /** A link the user clicked in this session's output: web links only, no credentials. */
+  async openSessionLink({ sessionId, url }) {
+    const session = this.session(sessionId);
+    if (session.status !== 'running' || session.finished) throw codeError('只能打开运行中终端里的链接。', 'TERMINAL_NOT_RUNNING');
+    let target;
+    try { target = typeof url === 'string' && url.length <= 8192 ? new URL(url) : null; } catch { target = null; }
+    if (!target || !['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw codeError('只能打开网页链接。', 'LINK_INVALID');
+    if (!this.openLink) throw codeError('终端链接暂时无法打开，请复制链接。', 'TERMINAL_LINK_UNAVAILABLE');
+    return this.openLink({ profileId: session.profileId, url: target.href });
   }
   /** The WSL environment lost its route or ended: its terminals have no network left. */
   markWslFailure(session, error) {

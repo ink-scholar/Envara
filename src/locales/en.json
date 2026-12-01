@@ -1089,5 +1089,9 @@
   "无法在 Linux 隔离环境中安装 Claude Code。": "Could not install Claude Code in the isolated Linux environment.",
   "无法删除此登录档案在 Linux 隔离环境中的资料。": "Could not delete this login profile’s data in the isolated Linux environment.",
   "Claude 登录档案无效。": "The Claude login profile is invalid.",
-  "Claude Code 隐私设置无效。": "The Claude Code privacy setting is invalid."
+  "Claude Code 隐私设置无效。": "The Claude Code privacy setting is invalid.",
+  "只能打开运行中终端里的链接。": "Only links in a running terminal can be opened.",
+  "只能打开网页链接。": "Only web links can be opened.",
+  "终端链接暂时无法打开，请复制链接。": "Terminal links cannot be opened right now. Copy the link instead.",
+  "链接未能打开，请复制链接。": "The link could not be opened. Copy it instead."
 }

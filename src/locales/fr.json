@@ -1143,5 +1143,9 @@
   "无法在 Linux 隔离环境中安装 Claude Code。": "Impossible d’installer Claude Code dans l’environnement Linux isolé.",
   "无法删除此登录档案在 Linux 隔离环境中的资料。": "Impossible de supprimer les données de ce profil de connexion dans l’environnement Linux isolé.",
   "Claude 登录档案无效。": "Le profil de connexion Claude n’est pas valide.",
-  "Claude Code 隐私设置无效。": "Le réglage de confidentialité de Claude Code n’est pas valide."
+  "Claude Code 隐私设置无效。": "Le réglage de confidentialité de Claude Code n’est pas valide.",
+  "只能打开运行中终端里的链接。": "Seuls les liens d’un terminal en cours d’exécution peuvent être ouverts.",
+  "只能打开网页链接。": "Seuls les liens web peuvent être ouverts.",
+  "终端链接暂时无法打开，请复制链接。": "Les liens du terminal ne peuvent pas être ouverts pour le moment. Copiez plutôt le lien.",
+  "链接未能打开，请复制链接。": "Le lien n’a pas pu être ouvert. Copiez-le plutôt."
 }

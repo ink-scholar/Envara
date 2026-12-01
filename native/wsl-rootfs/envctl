@@ -1,0 +1,189 @@
+#!/bin/sh
+# Envara environment control inside the Envara WSL distro (docs/windows-terminal-fence.md §8).
+# Envara runs it as root through `wsl.exe -d <distro> -u root --exec`, which passes
+# arguments unchanged; nothing else should call it.
+#
+#   envctl version
+#   envctl serve NAME
+#       Bring up environment NAME (network namespace whose only exit is a TUN
+#       into Mihomo, which reaches the route over the channel; private mount
+#       namespace; own uid), run the channel agent on stdin/stdout, and tear
+#       everything of NAME down when the agent ends. Envara closing the pipe,
+#       crashing or killing wsl.exe all end the agent.
+#   envctl exec NAME TZ [WINDOWS_DIR]
+#       One terminal: wait for NAME, mount WINDOWS_DIR (drvfs) inside NAME's
+#       mount namespace if given, and start a login shell there as NAME's uid
+#       with an environment Envara fully controls.
+#
+# NAME is 16 lowercase hex digits (Envara derives it from the environment id).
+set -eu
+umask 022
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+VERSION=1
+AGENT=/opt/envara/envara-wsl-agent
+MIHOMO=/opt/envara/mihomo
+FIRST_UID=2001   # WSLg owns uid 1000's runtime directory; environments never use it.
+
+die() { echo "envctl: $*" >&2; exit 64; }
+valid_name() { [ ${#1} -eq 16 ] && case $1 in *[!0-9a-f]*) false ;; *) true ;; esac; }
+valid_tz() {
+  [ ${#1} -ge 1 ] && [ ${#1} -le 64 ] || return 1
+  case $1 in *[!A-Za-z0-9/_+-]*|/*|*..*) return 1 ;; esac
+  [ -f "/usr/share/zoneinfo/$1" ]
+}
+# An absolute Windows drive path, no control characters, no relative parts.
+valid_windir() {
+  [ ${#1} -le 1024 ] || return 1
+  case $1 in [A-Za-z]:\\*) ;; *) return 1 ;; esac
+  case $1 in *\\..\\*|*\\..|*\\.\\*|*/*) return 1 ;; esac
+  [ "$(printf '%s' "$1" | tr -d '\000-\037\177')" = "$1" ]
+}
+
+setvars() {
+  N=$1
+  valid_name "$N" || die "invalid environment name"
+  NS=envara-$N RUN=/run/envara/$N DATA=/var/lib/envara/$N CONF=/etc/envara/$N U=env-$N
+}
+
+ensure_account() {
+  if [ -f "$DATA/uid" ]; then UID_N=$(cat "$DATA/uid"); else
+    last=$(awk -F: -v min=$FIRST_UID '$3 >= min && $3 < 60000 { print $3 }' /etc/passwd | sort -n | tail -1)
+    UID_N=$(( ${last:-$((FIRST_UID - 1))} + 1 ))
+  fi
+  case $UID_N in *[!0-9]*|'') die "corrupt uid for $N" ;; esac
+  if ! id -u "$U" >/dev/null 2>&1; then
+    groupadd -g "$UID_N" "$U"
+    useradd -M -d /home/env -s /bin/bash -u "$UID_N" -g "$UID_N" "$U"
+  fi
+  [ "$(id -u "$U")" = "$UID_N" ] || die "uid mismatch for $N"
+  install -d -m 700 /var/lib/envara "$DATA"
+  install -d -m 700 -o "$UID_N" -g "$UID_N" "$DATA/home" "$DATA/tmp"
+  echo "$UID_N" > "$DATA/uid"
+}
+
+down() {
+  if [ -f "$DATA/uid" ]; then pkill -KILL -U "$(cat "$DATA/uid")" 2>/dev/null || true; fi
+  for p in userholder holder mihomo relay; do
+    if [ -f "$RUN/$p.pid" ]; then kill -KILL "$(cat "$RUN/$p.pid")" 2>/dev/null || true; fi
+  done
+  pkill -KILL -f "UNIX-CONNECT:$RUN/route.sock" 2>/dev/null || true
+  pkill -KILL -f "$MIHOMO -d $CONF" 2>/dev/null || true
+  ip netns del "$NS" 2>/dev/null || true
+  rm -rf "$RUN" "/etc/netns/$NS"
+}
+
+up() {
+  down   # whatever a crashed run left behind
+  ensure_account
+  install -d -m 700 /run/envara "$RUN" "$CONF"
+  install -d -m 755 "/etc/netns/$NS"
+  ip netns add "$NS"
+  ip -n "$NS" link set lo up
+  echo 'nameserver 198.18.0.2' > "/etc/netns/$NS/resolv.conf"
+  # The namespace's only way out: Mihomo's TUN -> HTTP proxy on 127.0.0.1:1080
+  # -> this relay -> the route socket -> the channel -> Envara on Windows.
+  ip netns exec "$NS" socat TCP-LISTEN:1080,bind=127.0.0.1,fork,reuseaddr "UNIX-CONNECT:$RUN/route.sock" 2>/dev/null &
+  echo $! > "$RUN/relay.pid"
+  cat > "$CONF/config.yaml" <<'YAML'
+log-level: warning
+ipv6: false
+mode: rule
+find-process-mode: off
+geodata-mode: false
+tun: { enable: true, stack: system, device: envtun0, auto-route: true, auto-detect-interface: false, dns-hijack: ["any:53", "tcp://any:53"] }
+dns: { enable: true, ipv6: false, listen: 127.0.0.1:1053, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, respect-rules: true, nameserver: ["tcp://127.0.0.1:1"], proxy-server-nameserver: ["tcp://127.0.0.1:1"] }
+proxies: [ { name: route, type: http, server: 127.0.0.1, port: 1080 } ]
+rules: [ "NETWORK,udp,REJECT", "MATCH,route" ]
+YAML
+  chmod 600 "$CONF/config.yaml"
+  ip netns exec "$NS" "$MIHOMO" -d "$CONF" > "$RUN/mihomo.log" 2>&1 &
+  echo $! > "$RUN/mihomo.pid"
+  # Two holders keep NAME's mount namespaces alive for every terminal:
+  #  - admin (root only): still reaches WSL's init through /run/WSL, which the
+  #    drvfs mount helper needs; Windows folders are mounted here, under /work;
+  #  - user (the terminals): a copy where WSL's ways to Windows are gone, with
+  #    /work as a slave of the admin one, so folder mounts appear there too.
+  mkfifo -m 600 "$RUN/ready"
+  ip netns exec "$NS" unshare -m --propagation private sh -ec '
+    exec 3> "$1/ready"
+    mount --bind "$2/home" /home/env
+    mount --bind "$2/tmp" /tmp
+    # Other environments, the route sockets, configs and namespace names.
+    for d in /var/lib/envara /run/envara /etc/envara /run/netns; do mount -t tmpfs -o mode=755,size=1m tmpfs "$d"; done
+    mount -t tmpfs -o mode=1777,size=256m tmpfs /dev/shm
+    mount -t proc -o hidepid=invisible proc /proc
+    mount -t tmpfs -o mode=755,size=1m tmpfs /work
+    mount --make-shared /work
+    unshare -m --propagation slave sh -ec '"'"'
+      # The ways from WSL to Windows: 9p mounts, the interop socket, WSLg (X,
+      # Wayland, PulseAudio, clipboard) under /mnt, and the Windows GPU libraries.
+      for m in $(findmnt -rn -t 9p,drvfs,virtiofs -o TARGET | sort -r); do umount -l "$m"; done
+      for d in /run/WSL /usr/lib/wsl; do [ -d "$d" ] && mount -t tmpfs -o mode=755,size=1m tmpfs "$d"; done
+      mount -t tmpfs -o mode=755,size=1m tmpfs /mnt
+      # WSL points /etc/resolv.conf into /mnt/wsl (shared by every distro);
+      # recreate the target inside the covered /mnt with the fake-ip resolver.
+      target=$(readlink /etc/resolv.conf || true)
+      case $target in /mnt/*) mkdir -p "$(dirname "$target")"; echo "nameserver 198.18.0.2" > "$target" ;; esac
+      echo ok >&3
+      exec 3>&-
+      exec sleep infinity'"'"' &
+    exec 3>&-
+    exec sleep infinity' - "$RUN" "$DATA" &
+  echo $! > "$RUN/holder.pid"
+  ready=$(timeout 20 sh -c 'read -r line < "$1" && echo "$line"' - "$RUN/ready" || true)
+  [ "$ready" = ok ] || die "environment mount namespace failed"
+  pgrep -P "$(cat "$RUN/holder.pid")" > "$RUN/userholder.pid" || die "environment mount namespace failed"
+  i=0
+  until ip -n "$NS" link show envtun0 >/dev/null 2>&1; do
+    i=$((i + 1)); [ $i -le 100 ] || die "Mihomo did not start: $(tail -3 "$RUN/mihomo.log" 2>/dev/null)"
+    sleep 0.1
+  done
+  touch "$RUN/up"
+}
+
+serve() {
+  setvars "$1"
+  trap 'down; exit 0' HUP INT TERM
+  up
+  status=0
+  "$AGENT" -service "route=$RUN/route.sock" || status=$?
+  down
+  exit $status
+}
+
+exec_shell() {
+  setvars "$1"
+  valid_tz "$2" || die "invalid time zone"
+  TZ_N=$2 WIN=${3-}
+  i=0
+  until [ -f "$RUN/up" ]; do i=$((i + 1)); [ $i -le 200 ] || die "environment is not running"; sleep 0.1; done
+  admin=$(cat "$RUN/holder.pid") user=$(cat "$RUN/userholder.pid") UID_N=$(cat "$DATA/uid")
+  dir=/home/env
+  if [ -n "$WIN" ]; then
+    valid_windir "$WIN" || die "invalid Windows folder"
+    # No `metadata`: Linux owners would then be written into the folder, and a
+    # second environment (another uid) could not write what the first created.
+    # Owners that another WSL distro already wrote there still apply (drvfs
+    # honours them in any case), so such files stay read-only here.
+    dir=/work/$(printf '%s' "$WIN" | sha256sum | cut -c1-16)
+    nsenter --mount="/proc/$admin/ns/mnt" -- sh -ec '
+      mountpoint -q "$1" && exit 0
+      mkdir -p -m 755 "$1"
+      mount -t drvfs "$2" "$1" -o "uid=$3,gid=$3,umask=022"' - "$dir" "$WIN" "$UID_N" \
+      || die "cannot open the Windows folder"
+  fi
+  exec nsenter --net="/run/netns/$NS" --mount="/proc/$user/ns/mnt" -- \
+    env -i HOME=/home/env USER="$U" LOGNAME="$U" SHELL=/bin/bash TERM=xterm-256color COLORTERM=truecolor \
+      LANG=C.UTF-8 TZ="$TZ_N" PATH=/home/env/.local/bin:/usr/local/bin:/usr/bin:/bin \
+    setpriv --reuid="$UID_N" --regid="$UID_N" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+    /bin/sh -c 'cd "$1" && exec /bin/bash --login' - "$dir"
+}
+
+[ "$(id -u)" = 0 ] || die "must run as root"
+case ${1-} in
+  version) [ $# -eq 1 ] || die usage; echo "envctl $VERSION" ;;
+  serve) [ $# -eq 2 ] || die usage; serve "$2" ;;
+  exec) [ $# -eq 3 ] || [ $# -eq 4 ] || die usage; exec_shell "$2" "$3" "${4-}" ;;
+  *) die "usage: envctl version | serve NAME | exec NAME TZ [WINDOWS_DIR]" ;;
+esac

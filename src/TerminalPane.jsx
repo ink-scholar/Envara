@@ -552,7 +552,9 @@ export function TerminalDock({ systemPlatform = null, profiles = [], visible = t
   const shownNetwork = selectedSession?.network ?? selectedMetadata?.network ?? null;
   const rawNetworkDescription = shownNetwork?.description || '启动后读取环境网络设置。';
   const proxyDescription = /^([A-Z0-9]+) 代理，仅支持代理配置的命令行工具生效；本机地址直连。$/.exec(rawNetworkDescription);
-  const networkDescription = shownNetwork?.fenced
+  const networkDescription = shownNetwork?.fenced && shownNetwork.fenceKind === 'wsl'
+    ? t('经「{name}」代理访问公网。终端运行在隔离的 Linux 环境中，所有连接（包括 DNS）只能经过此线路，UDP 被阻止，本机服务不可访问。', { name: shownNetwork.routeName || String(shownNetwork.mode || '').toUpperCase() })
+    : shownNetwork?.fenced
     ? t('经「{name}」代理访问公网，围栏阻止直接公网连接。本地开发服务仍可访问，其联网不受此围栏控制。', { name: shownNetwork.routeName || String(shownNetwork.mode || '').toUpperCase() })
     : proxyDescription
       ? t('{protocol} 代理，仅支持代理配置的命令行工具生效；本机地址直连。', { protocol: proxyDescription[1] })

@@ -1,0 +1,117 @@
+// Windows acceptance for the WSL terminal fence, with the real modules:
+// WslDistro imports the rootfs, WslEnvironmentManager runs the environment,
+// TerminalWslFence builds the launch, node-pty (ConPTY) runs it.
+//   node e2e-windows.mjs <repo-root> <rootfs.tar.gz> <manifest.json> <route-port> <work-folder> [<checkout-with-node-pty>]
+// The route port is a local HTTP proxy (e.g. the user's own client, for this test only).
+// Uses a separate distro name and unregisters it at the end.
+import { createRequire } from 'node:module';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const keep = process.argv.includes('--keep');
+const [repo, rootfsPath, manifestPath, routePortText, workFolder, ptyBase] = process.argv.slice(2).filter(arg => arg !== '--keep');
+const load = rel => import(pathToFileURL(path.join(repo, rel)).href);
+const { WslDistro } = await load('electron/wsl-distro.mjs');
+const { WslEnvironmentManager } = await load('electron/wsl-environment.mjs');
+const { TerminalWslFence } = await load('electron/terminal-wsl-fence.mjs');
+// node-pty comes from an installed Envara checkout (6th argument) when the modules are a bare copy.
+const pty = createRequire(path.join(ptyBase || repo, 'package.json'))('node-pty');
+const routePort = Number(routePortText);
+let failures = 0;
+const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'} ${label}${detail ? ` -- ${detail}` : ''}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const distro = new WslDistro({ name: 'EnvaraE2E', installDir: path.join(os.tmpdir(), 'envara-e2e-distro'), rootfsPath, manifestPath });
+const environments = new WslEnvironmentManager({ distro });
+const fence = new TerminalWslFence({ distro, environments });
+
+/** A terminal: run commands, read back their output between markers. */
+async function terminal(cwd) {
+  const launch = await fence.wrap(null, { routePort, endpoint: `http://127.0.0.1:${routePort}`, profileId: 'e2e-profile', cwd, timezone: 'Asia/Tokyo',
+    onFailure: error => console.log('environment failure:', error.code, error.message) });
+  const p = pty.spawn(launch.executable, launch.args, { name: 'xterm-256color', cols: 160, rows: 40, cwd, env: launch.environment, useConpty: true });
+  let out = ''; p.onData(d => { out += d; });
+  let n = 0;
+  const run = async (command, ms = 30000) => {
+    const tag = `__E2E_${++n}__`;
+    const start = out.length;
+    p.write(`${command}; echo ${tag.slice(0, 4)}""${tag.slice(4)}\r`);
+    const t = Date.now();
+    while (Date.now() - t < ms) {
+      const i = out.indexOf(tag, start);
+      if (i >= 0) return out.slice(start, i).replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r/g, '').split('\n').slice(1).join('\n').trim();
+      await sleep(100);
+    }
+    return `TIMEOUT; screen: ${out.slice(-400)}`;
+  };
+  await sleep(1500);
+  return { run, close: async () => { p.kill(); await sleep(500); await launch.release(); }, launch };
+}
+
+try {
+  const before = await distro.status();
+  if (!before.installed) { const t = Date.now(); await distro.import(); console.log(`imported in ${((Date.now() - t) / 1000).toFixed(1)} s`); }
+  check('distro verified (envctl version matches the manifest)', await fence.available());
+
+  const t0 = Date.now();
+  const a = await terminal(workFolder);
+  console.log(`first terminal ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  const id = await a.run('id -un; id -u; echo HOME=$HOME; pwd');
+  check('shell runs as the environment uid (>= 2001), not root', /^env-[0-9a-f]{16}\n(\d+)/.test(id) && Number(/\n(\d+)/.exec(id)[1]) >= 2001, id.replace(/\n/g, ' | '));
+  check('starts in the chosen Windows folder (drvfs inside the environment)', /\n\/work\/[0-9a-f]{16}$/.test(id));
+  const files = await a.run('ls -A | head -5; touch envara-e2e-write.txt && echo wrote');
+  check('chosen folder is readable and writable', /wrote/.test(files), files.replace(/\n/g, ' | '));
+  const tz = await a.run('date +%Z; echo $TZ');
+  check('time zone is the environment\'s', /JST/.test(tz) && /Asia\/Tokyo/.test(tz), tz.replace(/\n/g, ' '));
+  const ip = await a.run('curl -sS -m 20 https://api.ipify.org 2>&1; echo; curl -sS -m 20 -o /dev/null -w "%{http_code} %{remote_ip}" https://www.cloudflare.com/cdn-cgi/trace 2>&1; echo');
+  check('HTTPS leaves through the route', /^\d+\.\d+\.\d+\.\d+$/m.test(ip), ip);
+  const dns = await a.run('getent hosts example.com | head -1');
+  check('names resolve to fake-ip only (no DNS leaves the namespace)', /^198\.18\./.test(dns), dns);
+  // OpenDNS answers DNS on UDP 443 (checked from the host's own distro): a
+  // reply means UDP got out, as QUIC would. Port 53 would prove nothing:
+  // Mihomo hijacks DNS and answers it itself.
+  const query = '\\x12\\x34\\x01\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x07example\\x03com\\x00\\x00\\x01\\x00\\x01';
+  const udp = await a.run(`timeout 6 bash -c 'exec 3<>/dev/udp/208.67.222.222/443; printf "${query}" >&3; head -c 12 <&3 | wc -c' 2>&1; echo "rc=$?"`);
+  check('UDP has no way out (a DNS query to UDP 443 gets no answer)', !/^12$/m.test(udp) && /rc=\d+/.test(udp), udp.replace(/\n/g, ' | '));
+  const win = await a.run('echo "mnt=[$(ls -A /mnt | grep -v "^wsl$" | tr "\\n" " ")] wsl=[$(ls -A /mnt/wsl | tr "\\n" " ")] run/WSL=[$(ls -A /run/WSL)] usr/lib/wsl=[$(ls -A /usr/lib/wsl)] x11=[$(ls -A /tmp/.X11-unix 2>/dev/null)]"; grep -cE " (9p|drvfs) " /proc/self/mounts');
+  check('no Windows drives, interop socket, WSLg or cross-distro share inside; one drvfs mount (the folder)',
+    /^mnt=\[\] wsl=\[resolv\.conf \] run\/WSL=\[\] usr\/lib\/wsl=\[\] x11=\[\]\n1$/.test(win), win.replace(/\n/g, ' | '));
+  const exe = await a.run('ls /mnt/c/Windows/System32/cmd.exe 2>&1; command -v cmd.exe powershell.exe || echo no-windows-programs');
+  check('Windows programs are not reachable', /no-windows-programs/.test(exe), exe.replace(/\n/g, ' | '));
+  const procs = await a.run('ps -eo user,comm | grep -vc "^env-"');
+  check('only the environment\'s own processes are visible', procs.trim() === '1', `non-env lines: ${procs}`);
+  const root = await a.run('command -v sudo || echo no-sudo; su -c true </dev/null 2>&1 | tail -1; cat /etc/shadow 2>&1 | head -1; echo "state=[$(ls -A /var/lib/envara /run/envara /etc/envara 2>&1 | tr -d "\\n")]"');
+  check('no way to root or to other environments\' state', /no-sudo/.test(root) && /Authentication failure/.test(root) && /shadow: Permission denied/.test(root)
+    && /state=\[(?:\/(?:etc|run|var\/lib)\/envara:){3}\]/.test(root), root.replace(/\n/g, ' | '));
+
+  const b = await terminal(workFolder);
+  const second = await b.run('ls /tmp; echo $((1+1))');
+  await a.run('echo shared > /tmp/e2e-shared');
+  const seen = await b.run('cat /tmp/e2e-shared');
+  check('a second terminal joins the same environment', seen === 'shared', `${second} / ${seen}`);
+  check('both terminals share one serve process', environments.running().length === 1 && environments.running()[0].leases === 2, JSON.stringify(environments.running()));
+
+  const cjk = path.join(path.dirname(workFolder), 'Envara 测试 目录');
+  mkdirSync(cjk, { recursive: true }); writeFileSync(path.join(cjk, '文件.txt'), 'ok');
+  const c = await terminal(cjk);
+  const cjkOut = await c.run('pwd; cat 文件.txt');
+  check('a folder with spaces and CJK opens', /ok$/.test(cjkOut), cjkOut.replace(/\n/g, ' | '));
+  await c.close();
+
+  await a.run('nohup sleep 1000 >/dev/null 2>&1 & setsid sleep 1000 & echo started');
+  await a.close(); await b.close();
+  await sleep(1000);
+  check('closing the last terminal stops the environment', environments.running().length === 0);
+  const left = await distro.run(['-d', distro.name, '-u', 'root', '--exec', '/bin/sh', '-c', 'ip netns list; pgrep -c -f "[s]leep 1000" || true; pgrep -c -f "[/]opt/envara/mihomo" || true; ls /run/envara']);
+  const lines = left.stdout.toString().trim();
+  check('nothing of the environment is left (namespace, background processes, Mihomo)', /^0\n0$/.test(lines), lines.replace(/\n/g, ' | '));
+} catch (error) {
+  failures++; console.log('FAIL', error.code ?? '', error.message);
+} finally {
+  await environments.close().catch(() => {});
+  if (!keep) await distro.unregister().catch(error => console.log('unregister:', error.message));
+  console.log(failures ? `${failures} failure(s)` : 'all checks passed');
+  process.exit(failures ? 1 : 0);
+}

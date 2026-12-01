@@ -19,6 +19,9 @@ import { BrowserRuntime } from './runtime.mjs';
 import { SidecarManager } from './sidecar-manager.mjs';
 import { BrowseForgeService } from './browseforge-service.mjs';
 import { TerminalService } from './terminal-service.mjs';
+import { TerminalWslFence } from './terminal-wsl-fence.mjs';
+import { WslDistro } from './wsl-distro.mjs';
+import { WslEnvironmentManager } from './wsl-environment.mjs';
 import { TerminalSshManager } from './terminal-ssh-manager.mjs';
 import { TerminalBrowserBroker } from './terminal-browser-broker.mjs';
 import { TerminalController, TERMINAL_METHODS } from './terminal-controller.mjs';
@@ -863,8 +866,14 @@ async function initializeDesktopServices({ checkOpen }) {
     terminalBrowserBroker = new TerminalBrowserBroker({ service, dataDir, protectBrowserOperation,
       nodeExecutable: path.join(app.isPackaged ? process.resourcesPath : path.join(root, 'build'), 'backend', 'playwright-driver', process.platform === 'win32' ? 'node.exe' : 'node'),
       onError: event => { for (const { window: view, kind } of views.values()) if (!view.isDestroyed() && kind === 'workspace') view.webContents.send('envara:link-event', { ...event, type: 'error' }); } });
+    // Windows: terminals with a loopback route run inside the Envara WSL
+    // distro once it is installed (docs/windows-terminal-fence.md §8).
+    const wslDistro = process.platform === 'win32' ? new WslDistro({ installDir: path.join(dataDir, 'wsl-distro'),
+      rootfsPath: path.join(app.isPackaged ? process.resourcesPath : path.join(root, 'build'), 'wsl-rootfs', 'envara-wsl-rootfs-amd64.tar.gz'),
+      manifestPath: path.join(app.isPackaged ? process.resourcesPath : path.join(root, 'build'), 'wsl-rootfs', 'envara-wsl-rootfs-amd64.json') }) : null;
     terminal = new TerminalService({
       dataDir,
+      ...(wslDistro ? { networkFence: new TerminalWslFence({ distro: wslDistro, environments: new WslEnvironmentManager({ distro: wslDistro }) }) } : {}),
       diagnostics: runtimeDiagnostics, getTheme: () => getTerminalTheme(appearance.snapshot().effective),
       linkChannel,
       sshManager: new TerminalSshManager({ dataDir, hostHome: app.getPath('home'), passwordStorage: safeStorage,

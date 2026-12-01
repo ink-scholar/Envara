@@ -738,3 +738,68 @@ test('a terminal receives its link channel, and the channel token is masked like
   assert.equal(shown.includes('a1b2c3d4'.repeat(8)), false);
   assert.match(shown, /ENVARA_LINK_TOKEN=\[redacted\]/);
 });
+
+function wslFence({ available = true, onWrap = () => {} } = {}) {
+  const fence = { kind: 'wsl', wraps: [], releases: 0, closes: 0, failure: null,
+    available: async () => available,
+    wrap: async (_shell, options) => { fence.wraps.push(options); fence.failure = options.onFailure; onWrap(options);
+      return { executable: 'C:\\Windows\\System32\\wsl.exe', args: ['-d', 'Envara', '-u', 'root', '--exec', '/opt/envara/envctl', 'exec', 'abcdef0123456789', options.timezone, 'C:\\work'],
+        environment: { WSLENV: '' }, release: async () => { fence.releases++; } }; },
+    close: async () => { fence.closes++; } };
+  return fence;
+}
+const managedContext = async id => ({ id, timezone: 'UTC', proxy: { protocol: 'http', host: '127.0.0.1', port: 51234, username: 'runtime-user', password: 'runtime-password' } });
+
+test('Windows: with the Envara distro installed a routed terminal runs only inside its WSL environment', async t => {
+  const launches = [], fence = wslFence();
+  const f = await fixture(t, { networkFence: fence, resolveContext: managedContext, ptyFactory: recordingPty(launches) });
+  await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
+  const session = await f.service.create({ id: 'profile_a' });
+  assert.equal(session.networkFence, true);
+  assert.equal(session.network.fenceKind, 'wsl');
+  assert.match(session.network.description, /隔离的 Linux 环境/);
+  assert.equal(launches[0].executable, 'C:\\Windows\\System32\\wsl.exe');
+  // Nothing from the host shell's environment (proxy URL with credentials included) reaches wsl.exe.
+  assert.deepEqual(launches[0].env, { WSLENV: '' });
+  const [options] = fence.wraps;
+  assert.equal(options.routePort, 51234);
+  assert.equal(options.endpoint, 'http://runtime-user:runtime-password@127.0.0.1:51234');
+  assert.equal(options.profileId, 'profile_a');
+  assert.equal(options.cwd, session.cwd);
+  assert.equal(options.timezone, 'UTC');
+  await f.service.close({ sessionId: session.sessionId });
+  assert.equal(fence.releases, 1);
+  await f.service.shutdown();
+  assert.equal(fence.closes, 1);
+});
+
+test('Windows: without the Envara distro a routed terminal keeps the earlier unfenced shell', async t => {
+  const launches = [], fence = wslFence({ available: false });
+  const f = await fixture(t, { networkFence: fence, resolveContext: managedContext, ptyFactory: recordingPty(launches) });
+  await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
+  const session = await f.service.create({ id: 'profile_a' });
+  assert.equal(session.networkFence, false);
+  assert.equal(fence.wraps.length, 0);
+  assert.equal(launches[0].executable, f.service.shell({}).executable);
+});
+
+test('Windows: a lost WSL environment closes its terminal and releases the lease', async t => {
+  const launches = [], fence = wslFence();
+  const f = await fixture(t, { networkFence: fence, resolveContext: managedContext, ptyFactory: recordingPty(launches) });
+  await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
+  const session = await f.service.create({ id: 'profile_a' });
+  fence.failure(Object.assign(new Error('agent gone'), { code: 'WSL_ENVIRONMENT_LOST' }));
+  for (let i = 0; i < 50 && fence.releases === 0; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(fence.releases, 1);
+  const shown = (await f.service.snapshot({ id: 'profile_a' })).profiles[0].sessions.find(item => item.sessionId === session.sessionId);
+  assert.ok(!shown || ['closed', 'error', 'closing'].includes(shown.status));
+  assert.ok(f.events.some(event => event.errorCode === 'TERMINAL_WSL_ENVIRONMENT_LOST'));
+});
+
+test('Windows: a WSL environment that cannot start never falls back to an unfenced shell', async t => {
+  const launches = [], fence = wslFence({ onWrap: () => { throw Object.assign(new Error('Envara Linux 环境启动超时。'), { code: 'WSL_ENVIRONMENT_TIMEOUT' }); } });
+  const f = await fixture(t, { networkFence: fence, resolveContext: managedContext, ptyFactory: recordingPty(launches) });
+  await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
+  await assert.rejects(f.service.create({ id: 'profile_a' }), { code: 'WSL_ENVIRONMENT_TIMEOUT' });
+  assert.equal(launches.length, 0);
+});

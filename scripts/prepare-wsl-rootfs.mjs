@@ -31,7 +31,7 @@ export const WSL_ROOTFS = Object.freeze({
   // On top of debootstrap minbase (which already has bash, util-linux with
   // nsenter/unshare/setpriv, and coreutils). Keep it small: each package is
   // attack surface and a source-distribution obligation.
-  packages: Object.freeze(['ca-certificates', 'curl', 'git', 'iproute2', 'less', 'procps', 'socat']),
+  packages: Object.freeze(['ca-certificates', 'curl', 'git', 'iproute2', 'less', 'procps', 'socat', 'tzdata']),
   fileName: 'envara-wsl-rootfs-amd64.tar.gz',
 });
 
@@ -122,7 +122,7 @@ export async function prepareWslRootfs({ rootDir = ROOT, outputDir = path.join(r
   const stage = path.join(outputDir, `.stage-${randomUUID()}`);
   const overlay = path.join(stage, 'overlay'), envara = path.join(overlay, 'opt', 'envara');
   await mkdir(path.join(envara, 'licenses', 'mihomo'), { recursive: true });
-  await mkdir(path.join(overlay, 'etc'), { recursive: true });
+  await mkdir(path.join(overlay, 'etc', 'profile.d'), { recursive: true });
   await mkdir(path.join(cacheDir, 'debs'), { recursive: true });
   try {
     const agentFile = path.join(envara, 'envara-wsl-agent');
@@ -133,6 +133,13 @@ export async function prepareWslRootfs({ rootDir = ROOT, outputDir = path.join(r
     await chmod(agentFile, 0o755); await chmod(path.join(envara, 'mihomo'), 0o755);
     for (const name of ['LICENSE', 'SOURCE.md']) await copyFile(path.join(rootDir, 'third_party', 'proxy-core', name), path.join(envara, 'licenses', 'mihomo', name));
     await copyFile(path.join(rootDir, 'native', 'wsl-rootfs', 'wsl.conf'), path.join(overlay, 'etc', 'wsl.conf'));
+    await copyFile(path.join(rootDir, 'native', 'wsl-rootfs', 'profile-envara.sh'), path.join(overlay, 'etc', 'profile.d', 'envara.sh'));
+    const envctlFile = path.join(envara, 'envctl');
+    await copyFile(path.join(rootDir, 'native', 'wsl-rootfs', 'envctl'), envctlFile);
+    await chmod(envctlFile, 0o755);
+    const envctl = await readFile(envctlFile, 'utf8');
+    const envctlVersion = Number(/^VERSION=(\d+)$/m.exec(envctl)?.[1]);
+    if (!Number.isSafeInteger(envctlVersion)) throw new Error('envctl has no VERSION.');
 
     await runImpl('docker', builderDockerArgs({ image: builderImage, buildScript: path.join(rootDir, 'native', 'wsl-rootfs', 'build-rootfs.sh'),
       overlay, cache: path.join(cacheDir, 'debs'), out: stage }));
@@ -149,6 +156,7 @@ export async function prepareWslRootfs({ rootDir = ROOT, outputDir = path.join(r
         agent: { path: '/opt/envara/envara-wsl-agent', sha256: sha256(agent), go: GO_VERSION, source: 'native/wsl-agent' },
         mihomo: { path: '/opt/envara/mihomo', version: artifact.version, commit: artifact.commit, archive: artifact.archiveName,
           archiveSha256: artifact.archiveSha256, sha256: sha256(binary), license: '/opt/envara/licenses/mihomo' },
+        envctl: { path: '/opt/envara/envctl', version: envctlVersion, sha256: sha256(envctl) },
         wslConf: sha256(await readFile(path.join(overlay, 'etc', 'wsl.conf'))),
       },
       sourceDateEpoch: sourceDateEpoch(),

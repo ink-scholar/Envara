@@ -301,6 +301,7 @@
   "链接偏好无效。": "Invalid link preferences.",
   "链接偏好保存失败，请重试。": "Could not save link preferences. Try again.",
   "经「{name}」代理访问公网，围栏阻止直接公网连接。本地开发服务仍可访问，其联网不受此围栏控制。": "Accesses the internet through the “{name}” proxy. The fence blocks direct internet connections. Local development services remain accessible; their network traffic is outside this fence.",
+  "经「{name}」代理访问公网。终端运行在隔离的 Linux 环境中，所有连接（包括 DNS）只能经过此线路，UDP 被阻止，本机服务不可访问。": "Accesses the internet through the “{name}” proxy. The terminal runs in an isolated Linux environment: every connection, DNS included, can only use this route; UDP is blocked and local services on this computer are unreachable.",
   "环境已删除，但部分附加软件绑定或应用数据未清理完成。请到「附加软件」检查并清理。": "The environment was deleted, but some application bindings or app data could not be cleaned up. Open “Applications” to check and finish cleanup.",
   "普通终端和附加软件的链接使用境舱浏览器；关闭后改用本机浏览器。Claude 会话的链接与浏览器工具仍使用绑定的境舱浏览器。": "When off, terminal and app links use the system browser outside the environment. Claude sessions are unchanged.",
   "Claude 会话临时文件清理未完成，请重试关闭会话。": "Claude session temporary files could not be fully cleaned up. Try closing the session again.",

@@ -68,8 +68,9 @@ export function createFrameDecoder() {
  * @param services host only: { [name]: async ({ service, stream }) => Duplex }.
  *   A missing name, a throw or a falsy result rejects the stream.
  * @param onClose called once with `null` (input ended) or the failure.
+ * @param onReady called once when the peer's HELLO has arrived.
  */
-export function createWslChannel({ role, input, output, services = {}, onClose = () => {}, maxStreams = 256 } = {}) {
+export function createWslChannel({ role, input, output, services = {}, onClose = () => {}, onReady = () => {}, maxStreams = 256 } = {}) {
   if ((role !== 'host' && role !== 'agent') || !input || !output || typeof output.write !== 'function'
     || !Number.isInteger(maxStreams) || maxStreams < 1 || maxStreams > 4096) throw fail('channel-invalid', 'WSL_CHANNEL_INVALID');
   const streams = new Map(), decoder = createFrameDecoder();
@@ -184,6 +185,7 @@ export function createWslChannel({ role, input, output, services = {}, onClose =
       if (type !== FRAME.HELLO || stream !== 0 || payload.toString('latin1') !== CHANNEL_VERSION) return protocol('hello-invalid');
       helloReceived = true;
       if (!helloSent) { helloSent = true; send(FRAME.HELLO, 0, Buffer.from(CHANNEL_VERSION)); }
+      try { onReady(); } catch { /* a consumer fault cannot break the channel */ }
       return;
     }
     if (type === FRAME.HELLO || stream === 0) return protocol('frame-unexpected');

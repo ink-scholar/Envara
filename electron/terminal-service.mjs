@@ -692,6 +692,18 @@ export class TerminalService {
     }
     this.revokeSsh(session);
   }
+  /** The WSL environment lost its route or ended: its terminals have no network left. */
+  markWslFailure(session, error) {
+    if (session.finished) return;
+    const failure = { code: 'TERMINAL_WSL_ENVIRONMENT_LOST', message: `Envara Linux 环境已停止，终端已关闭。${error?.message ? `（${error.message}）` : ''}`.slice(0, 300) };
+    session.networkFailure ??= failure;
+    session.error ??= failure.message;
+    session.errorCode ??= failure.code;
+    session.startCancelled = true;
+    session.status = 'closing';
+    session.network = { ...(session.network ?? unknownNetwork()), available: false, errorCode: failure.code };
+    this.emit(session, 'status', { status: 'closing', error: session.error, errorCode: session.errorCode });
+  }
   revokeSsh(session) {
     if (!session.sshBinding || session.sshRevocation) return session.sshRevocation;
     try { session.sshRevocation = Promise.resolve(session.sshBinding.dispose()); }
@@ -1020,7 +1032,20 @@ export class TerminalService {
       // is the environment's only network path for this whole process tree.
       // Fence it or refuse to start; never run it unfenced.
       session.networkFence = false;
-      if (routePort && this.networkFence) {
+      // Windows: the WSL fence applies only once its distro is installed;
+      // without it, Windows terminals keep their earlier unfenced behaviour.
+      const wslFence = this.networkFence?.kind === 'wsl' ? this.networkFence : null;
+      const wslReady = wslFence && routePort ? await wslFence.available() : false;
+      this.assertStarting(session);
+      if (wslReady) {
+        shell = await wslFence.wrap(shell, { routePort, endpoint, profileId: id, cwd, timezone,
+          onFailure: error => { this.markWslFailure(session, error); void this.close({ sessionId: session.sessionId }).catch(() => {}); } });
+        session.wslRelease = shell.release;
+        session.networkFence = true;
+        session.network = { ...session.network, fenced: true, fenceKind: 'wsl', description: '终端运行在隔离的 Linux 环境中，所有连接都只能经过此线路。' };
+        const known = this.contexts.get(id);
+        if (known) this.contexts.set(id, { ...known, network: session.network });
+      } else if (routePort && this.networkFence && !wslFence) {
         const sshProtection = session.sshBinding ? { protectedPaths: session.sshBinding.protectedPaths,
           readablePaths: session.sshBinding.readablePaths ?? session.sshBinding.readOnlyPaths,
           readOnlyPaths: session.sshBinding.readOnlyPaths, agentRoot: session.sshBinding.agentRoot,
@@ -1285,6 +1310,8 @@ export class TerminalService {
           await this.stopUnidentifiedPty(session);
         }
       });
+      // The environment outlives this shell only while its other terminals run.
+      await attempt(async () => { const release = session.wslRelease; session.wslRelease = null; await release?.(); });
       await attempt(() => session.bridge?.close());
       await attempt(() => session.claudeLaunch?.cleanup());
       if (failure) {
@@ -1373,6 +1400,7 @@ export class TerminalService {
     const rejected = results.find(result => result.status === 'rejected');
     let sshFailure;
     try { await this.sshManager?.close(); } catch (error) { sshFailure = error; }
+    try { await this.networkFence?.close?.(); } catch (error) { sshFailure ??= error; }
     if (rejected) throw rejected.reason;
     if (sshFailure) throw sshFailure;
   }

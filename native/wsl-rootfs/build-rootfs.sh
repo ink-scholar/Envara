@@ -95,9 +95,9 @@ Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 SRC
 cp -a "$ROOTFS_OVERLAY/." "$T/"
-chown -R 0:0 "$T/opt/envara" "$T/etc/wsl.conf"
+(cd "$ROOTFS_OVERLAY" && find . -mindepth 1) | while read -r f; do chown -h 0:0 "$T/$f"; done
 # Mount points and state roots; per-environment contents are created at run time.
-install -d -m 755 "$T/home/env" "$T/etc/envara"
+install -d -m 755 "$T/home/env" "$T/etc/envara" "$T/work"
 install -d -m 700 "$T/var/lib/envara"
 
 chroot "$T" /usr/bin/dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' \

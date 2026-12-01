@@ -170,6 +170,7 @@
   "链接偏好无效。": "Die Link-Einstellungen sind ungültig.",
   "链接偏好保存失败，请重试。": "Die Link-Einstellungen konnten nicht gespeichert werden. Bitte erneut versuchen.",
   "经「{name}」代理访问公网，围栏阻止直接公网连接。本地开发服务仍可访问，其联网不受此围栏控制。": "Der Internetzugriff erfolgt über den Proxy „{name}“. Die Netzwerksperre blockiert direkte Internetverbindungen. Lokale Entwicklungsdienste bleiben erreichbar; ihre Netzwerkverbindungen werden von dieser Sperre nicht kontrolliert.",
+  "经「{name}」代理访问公网。终端运行在隔离的 Linux 环境中，所有连接（包括 DNS）只能经过此线路，UDP 被阻止，本机服务不可访问。": "Der Internetzugriff erfolgt über den Proxy „{name}“. Das Terminal läuft in einer isolierten Linux-Umgebung: Jede Verbindung, auch DNS, kann nur diese Route nutzen; UDP ist blockiert und lokale Dienste auf diesem Computer sind nicht erreichbar.",
   "环境已删除，但部分附加软件绑定或应用数据未清理完成。请到「附加软件」检查并清理。": "Die Umgebung wurde gelöscht, aber einige Programmzuordnungen oder App-Daten konnten nicht vollständig bereinigt werden. Öffne „Programme“, um sie zu prüfen und die Bereinigung abzuschließen.",
   "普通终端和附加软件的链接使用境舱浏览器；关闭后改用本机浏览器。Claude 会话的链接与浏览器工具仍使用绑定的境舱浏览器。": "Wenn deaktiviert, öffnen Terminal- und App-Links im Systembrowser außerhalb der Umgebung. Claude-Sitzungen bleiben unverändert.",
   "Claude 会话临时文件清理未完成，请重试关闭会话。": "Die temporären Dateien der Claude-Sitzung wurden nicht vollständig bereinigt. Versuche erneut, die Sitzung zu schließen.",

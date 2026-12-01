@@ -170,6 +170,7 @@
   "链接偏好无效。": "Las preferencias de enlaces no son válidas.",
   "链接偏好保存失败，请重试。": "No se pudieron guardar las preferencias de enlaces. Inténtalo de nuevo.",
   "经「{name}」代理访问公网，围栏阻止直接公网连接。本地开发服务仍可访问，其联网不受此围栏控制。": "Accede a Internet mediante el proxy «{name}». La barrera bloquea las conexiones directas a Internet. Los servicios de desarrollo locales siguen siendo accesibles; su tráfico de red no está controlado por esta barrera.",
+  "经「{name}」代理访问公网。终端运行在隔离的 Linux 环境中，所有连接（包括 DNS）只能经过此线路，UDP 被阻止，本机服务不可访问。": "Accede a internet a través del proxy «{name}». El terminal se ejecuta en un entorno Linux aislado: todas las conexiones, incluido el DNS, solo pueden usar esta ruta; el UDP está bloqueado y los servicios locales de este equipo no son accesibles.",
   "环境已删除，但部分附加软件绑定或应用数据未清理完成。请到「附加软件」检查并清理。": "El entorno se ha eliminado, pero no se han podido limpiar algunos vínculos de aplicaciones o datos de aplicaciones. Revisa y completa la limpieza en «Aplicaciones».",
   "普通终端和附加软件的链接使用境舱浏览器；关闭后改用本机浏览器。Claude 会话的链接与浏览器工具仍使用绑定的境舱浏览器。": "Al desactivarlo, los enlaces de terminales y aplicaciones usan el navegador del sistema, fuera del entorno. Las sesiones de Claude no cambian.",
   "Claude 会话临时文件清理未完成，请重试关闭会话。": "No se pudieron limpiar todos los archivos temporales de la sesión de Claude. Intenta cerrar la sesión de nuevo.",

@@ -10,13 +10,16 @@
 #       namespace; own uid), run the channel agent on stdin/stdout, and tear
 #       everything of NAME down when the agent ends. Envara closing the pipe,
 #       crashing or killing wsl.exe all end the agent.
-#   envctl exec NAME TZ [WINDOWS_DIR [ACCOUNT PRIVACY]]
+#   envctl exec NAME TZ [WINDOWS_DIR [ACCOUNT PRIVACY [BROWSER_TOKEN]]]
 #       One terminal: wait for NAME, mount WINDOWS_DIR (drvfs) inside NAME's
 #       mount namespace if given (an empty WINDOWS_DIR means the home), and
 #       start a login shell there as NAME's uid with an environment Envara
 #       fully controls. ACCOUNT and PRIVACY make it a Claude Code session:
 #       that login profile's own config directory, Envara's claude wrapper
-#       first on PATH, and the privacy mode's telemetry settings.
+#       first on PATH, and the privacy mode's telemetry settings. BROWSER_TOKEN
+#       lets that session's Claude reach its Envara browser through the
+#       channel's "browser" service (socket /run/envara-public/browser.sock,
+#       owned by NAME's uid and visible only inside NAME).
 #   envctl install-claude NAME VERSION
 #       Install the Claude Code build on stdin (already verified by Envara) as
 #       NAME's own installation, the way the official installer lays it out.
@@ -33,7 +36,7 @@ set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
-VERSION=3
+VERSION=4
 AGENT=/opt/envara/envara-wsl-agent
 MIHOMO=/opt/envara/mihomo
 FIRST_UID=2001   # WSLg owns uid 1000's runtime directory; environments never use it.
@@ -103,6 +106,9 @@ up() {
   down   # whatever a crashed run left behind
   ensure_account
   install -d -m 700 /run/envara "$RUN" "$CONF"
+  # The one socket NAME's own processes may open (the browser channel); the
+  # holder binds this directory at /run/envara-public inside NAME only.
+  install -d -m 755 "$RUN/public" /run/envara-public
   install -d -m 755 "/etc/netns/$NS"
   ip netns add "$NS"
   ip -n "$NS" link set lo up
@@ -135,6 +141,7 @@ YAML
     exec 3> "$1/ready"
     mount --bind "$2/home" /home/env
     mount --bind "$2/tmp" /tmp
+    mount --bind "$1/public" /run/envara-public
     # Other environments, the route sockets, configs and namespace names.
     for d in /var/lib/envara /run/envara /etc/envara /run/netns; do mount -t tmpfs -o mode=755,size=1m tmpfs "$d"; done
     mount -t tmpfs -o mode=1777,size=256m tmpfs /dev/shm
@@ -173,7 +180,7 @@ serve() {
   trap 'down; exit 0' HUP INT TERM
   up
   status=0
-  "$AGENT" -service "route=$RUN/route.sock" || status=$?
+  "$AGENT" -service "route=$RUN/route.sock" -service "browser=$RUN/public/browser.sock" -owner "browser=$UID_N" || status=$?
   down
   exit $status
 }
@@ -181,11 +188,12 @@ serve() {
 exec_shell() {
   setvars "$1"
   valid_tz "$2" || die "invalid time zone"
-  TZ_N=$2 WIN=${3-} ACCOUNT=${4-} PRIVACY=${5-}
+  TZ_N=$2 WIN=${3-} ACCOUNT=${4-} PRIVACY=${5-} TOKEN=${6-}
   claude=
   if [ -n "$ACCOUNT" ]; then
     valid_account "$ACCOUNT" || die "invalid Claude login profile"
     case $PRIVACY in off|standard|strict) ;; *) die "invalid privacy mode" ;; esac
+    if [ -n "$TOKEN" ]; then printf '%s' "$TOKEN" | grep -Eqx '[a-f0-9]{64}' || die "invalid browser token"; fi
     claude=1
   fi
   i=0
@@ -213,6 +221,7 @@ exec_shell() {
     set -- CLAUDE_CONFIG_DIR="$config" ANTHROPIC_CONFIG_DIR="$config/anthropic" ENVARA_CLAUDE_SESSION=1 \
       DISABLE_AUTOUPDATER=1 DO_NOT_TRACK="$(on)" DISABLE_TELEMETRY="$(on)" DISABLE_ERROR_REPORTING="$(on)" \
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="$([ "$PRIVACY" = strict ] && echo 1)"
+    [ -z "$TOKEN" ] || set -- "$@" ENVARA_BROWSER_TOKEN="$TOKEN"
   fi
   exec nsenter --net="/run/netns/$NS" --mount="/proc/$user/ns/mnt" -- \
     env -i HOME=/home/env USER="$U" LOGNAME="$U" SHELL=/bin/bash TERM=xterm-256color COLORTERM=truecolor \
@@ -270,10 +279,10 @@ purge() {
 case ${1-} in
   version) [ $# -eq 1 ] || die usage; echo "envctl $VERSION" ;;
   serve) [ $# -eq 2 ] || die usage; serve "$2" ;;
-  exec) case $# in 3|4) exec_shell "$2" "$3" "${4-}" ;; 6) exec_shell "$2" "$3" "$4" "$5" "$6" ;; *) die usage ;; esac ;;
+  exec) case $# in 3|4) exec_shell "$2" "$3" "${4-}" ;; 6) exec_shell "$2" "$3" "$4" "$5" "$6" ;; 7) exec_shell "$2" "$3" "$4" "$5" "$6" "$7" ;; *) die usage ;; esac ;;
   install-claude) [ $# -eq 3 ] || die usage; install_claude "$2" "$3" ;;
   claude-status) [ $# -eq 2 ] || die usage; claude_status "$2" ;;
   claude-account-remove) [ $# -eq 3 ] || die usage; claude_account_remove "$2" "$3" ;;
   purge) [ $# -eq 2 ] || die usage; purge "$2" ;;
-  *) die "usage: envctl version | serve NAME | exec NAME TZ [WINDOWS_DIR [ACCOUNT PRIVACY]] | install-claude NAME VERSION | claude-status NAME | claude-account-remove NAME ACCOUNT | purge NAME" ;;
+  *) die "usage: envctl version | serve NAME | exec NAME TZ [WINDOWS_DIR [ACCOUNT PRIVACY [BROWSER_TOKEN]]] | install-claude NAME VERSION | claude-status NAME | claude-account-remove NAME ACCOUNT | purge NAME" ;;
 esac

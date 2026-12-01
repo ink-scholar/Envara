@@ -22,6 +22,7 @@ import { TerminalService } from './terminal-service.mjs';
 import { TerminalWslFence } from './terminal-wsl-fence.mjs';
 import { WslDistro } from './wsl-distro.mjs';
 import { WslEnvironmentManager } from './wsl-environment.mjs';
+import { WslBrowserSessions } from './wsl-browser-channel.mjs';
 import { TerminalSshManager } from './terminal-ssh-manager.mjs';
 import { TerminalBrowserBroker } from './terminal-browser-broker.mjs';
 import { TerminalController, TERMINAL_METHODS } from './terminal-controller.mjs';
@@ -873,8 +874,13 @@ async function initializeDesktopServices({ checkOpen }) {
       manifestPath: path.join(app.isPackaged ? process.resourcesPath : path.join(root, 'build'), 'wsl-rootfs', 'envara-wsl-rootfs-amd64.json') }) : null;
     terminal = new TerminalService({
       dataDir,
-      ...(wslDistro ? { networkFence: new TerminalWslFence({ distro: wslDistro, environments: new WslEnvironmentManager({ distro: wslDistro }),
-        tempDir: path.join(dataDir, 'wsl-staging') }) } : {}),
+      ...(wslDistro ? (() => {
+        // Claude Code sessions reach their browser broker over each environment's channel.
+        const browserSessions = new WslBrowserSessions();
+        return { networkFence: new TerminalWslFence({ distro: wslDistro, browserSessions,
+          environments: new WslEnvironmentManager({ distro: wslDistro, services: { browser: browserSessions.service() } }),
+          tempDir: path.join(dataDir, 'wsl-staging') }) };
+      })() : {}),
       diagnostics: runtimeDiagnostics, getTheme: () => getTerminalTheme(appearance.snapshot().effective),
       linkChannel,
       sshManager: new TerminalSshManager({ dataDir, hostHome: app.getPath('home'), passwordStorage: safeStorage,

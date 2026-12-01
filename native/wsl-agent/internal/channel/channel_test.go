@@ -151,7 +151,11 @@ func TestOutOfContractFramesEndTheChannel(t *testing.T) {
 				time.Sleep(2 * time.Millisecond)
 			}
 		}, "credit-exceeded"},
-		{"credit overflow", func(h *rawHost) { h.write(frameAccept, 1, nil); time.Sleep(5 * time.Millisecond); h.write(frameCredit, 1, []byte{0xff, 0xff, 0xff, 0xff}) }, "credit-invalid"},
+		{"credit overflow", func(h *rawHost) {
+			h.write(frameAccept, 1, nil)
+			time.Sleep(5 * time.Millisecond)
+			h.write(frameCredit, 1, []byte{0xff, 0xff, 0xff, 0xff})
+		}, "credit-invalid"},
 		{"second hello", func(h *rawHost) { h.write(frameHello, 0, []byte(Version)) }, "frame-unexpected"},
 	}
 	for _, c := range cases {

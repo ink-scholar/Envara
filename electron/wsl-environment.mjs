@@ -21,9 +21,10 @@ export function wslEnvironmentName(profileId) {
 const routeKey = route => JSON.stringify([route.host, route.port, route.username ?? null, route.password ?? null]);
 
 export class WslEnvironmentManager {
-  constructor({ distro, readyTimeoutMs = 90000, stopTimeoutMs = 15000, channel = createWslChannel, connector = createRouteConnector } = {}) {
+  constructor({ distro, readyTimeoutMs = 90000, stopTimeoutMs = 15000, channel = createWslChannel, connector = createRouteConnector, services = {} } = {}) {
     if (!distro || typeof distro.spawn !== 'function') throw new TypeError('A WSL distro is required.');
-    Object.assign(this, { distro, readyTimeoutMs, stopTimeoutMs, channelImpl: channel, connectorImpl: connector });
+    if (Object.hasOwn(services, 'route') || Object.values(services).some(handler => typeof handler !== 'function')) throw new TypeError('Invalid extra channel services.');
+    Object.assign(this, { distro, readyTimeoutMs, stopTimeoutMs, channelImpl: channel, connectorImpl: connector, extraServices: { ...services } });
     this.environments = new Map();
     this.closed = false;
   }
@@ -60,7 +61,7 @@ export class WslEnvironmentManager {
     const timer = setTimeout(() => this.fail(env, codeError('Linux 隔离环境启动超时。', 'WSL_ENVIRONMENT_TIMEOUT')), this.readyTimeoutMs);
     env.fail = error => { clearTimeout(timer); markFailed(error); };
     env.channel = this.channelImpl({ role: 'host', input: child.stdout, output: child.stdin,
-      services: { route: connect },
+      services: { ...this.extraServices, route: connect },
       onReady: () => { clearTimeout(timer); env.isReady = true; markReady(); },
       onClose: error => { if (!env.stopping) this.fail(env, codeError('Linux 隔离环境的线路已断开。', 'WSL_ENVIRONMENT_LOST', error?.message)); } });
     env.stopped = new Promise(resolve => child.on('close', code => {

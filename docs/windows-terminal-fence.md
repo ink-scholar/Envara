@@ -275,7 +275,12 @@ yyb 上的验证（`wsl --import EnvaraRootfsTest`，内核 6.18）：
   - 安全：环境家目录归环境用户所有，root 若按路径写入可能被符号链接引到别处。所以安装、建档案目录、删档案目录都在私有挂载命名空间里，把家目录绑定到 `/home/env` 后以环境 uid 执行（`/var/lib/envara` 是 root 专用，环境 uid 本来也进不去）。实测：在档案目录里放一个指向 `/etc` 的链接，删除档案只删掉链接，`/etc` 不受影响。
   - 实测中修好的问题：下载器检查暂存目录时用 POSIX 权限位，Windows 上 Node 报的是假权限位，导致全部拒绝，现改用 `file-trust.mjs`；暂存目录改到 Envara 数据目录（`%TEMP%` 可能是 8.3 短路径，过不了 realpath 检查）。
   - 验收（`e2e-windows.mjs --claude`，yyb，rootfs `bc641213…`，envctl 3）：下载并安装 2.1.333 用时 125 s（含重试），再次安装 129 ms 复用；会话里 `claude` 是 Envara 包装脚本，档案配置目录 700，严格模式四个变量都为 1，`claude --version` 正常；交互运行 `claude` 进入首次运行界面；删除档案后目录消失；连同前面的隔离、更新和 purge 检查全部通过。
-  - 还没有：Claude 操作环境浏览器（MCP 经通道接到 Windows 侧的浏览器服务）；安装版里的 Claude 会话界面验收。
+  - 浏览器 MCP（同日稍后）：环境里的 Claude 经通道使用该会话的境舱浏览器，工具和检查与 macOS 相同。
+    - 发行版端：agent 新增 `connect` 模式（Claude 把它当作 stdio MCP 服务启动：先发会话令牌一行，再接通 stdin/stdout）；serve 时多一个 `browser` 服务，套接字由 `-owner browser=<uid>` 交给环境 uid（0600）。envctl 4 在 `up` 时建 `$RUN/public`，admin 层在盖住 `/run/envara` 之前把它绑定到 `/run/envara-public`，所以只有该环境看得到；`exec` 的第 6 个参数是会话令牌，包装脚本据此给 Claude 加 `--mcp-config`（令牌放在 MCP 服务自己的 `env` 里，不依赖 Claude 是否转发环境变量）。
+    - Windows 端：浏览器服务（broker）新增 `direct` 传输：不建套接字、不复制脚本，直接调用同一个 `rpc()`。`electron/wsl-browser-channel.mjs` 为每条 `browser` 流读取首行令牌（限长），找到对应会话后，用和 macOS 相同的 `runBrowserMcp()` 处理后续消息；未知、已撤销或格式错误的令牌什么也得不到。会话结束、失败或线路丢失时 broker 绑定被释放，令牌同时撤销。
+    - 测试：broker 的 `direct` 传输、令牌门控、Go 的 `connect` 与 `-owner` 都有单元测试；macOS 的套接字传输测试照常通过。
+    - yyb 验收待做：第一次运行时 yyb 的 Clash 在下载 Claude 时超时，随后完全无法建立 TLS 连接（与 Envara 无关，宿主机直接 curl 也一样）。验收脚本已加入四项检查（套接字归环境 uid、经 `connect` 的消息到达会话并返回、错误令牌无回应、`claude mcp list` 显示 `envara_browser` 已连接），等网络恢复后运行。
+  - 还没有：安装版里的 Claude 会话界面验收。
 - 还没有：终端链接点击（不做：用户复制链接到环境浏览器即可）。
 
 实测中发现并修正的问题：

@@ -7,7 +7,9 @@ wsl.exe -d <Envara distro> -u root -- /opt/envara/envara-wsl-agent \
   -service route=/run/envara/<env>/route.sock [-service ...]
 ```
 
-Its stdin/stdout are the channel; no TCP port is opened between Windows and the distro, and nothing depends on the WSL networking mode. Each `-service NAME=PATH` is a Unix socket (mode 0600, in a directory its owner created beforehand). Every connection to it becomes one stream to the host as that service name. The agent never names a destination: the host (`electron/wsl-channel.mjs`) decides what each name reaches, or rejects it.
+Its stdin/stdout are the channel; no TCP port is opened between Windows and the distro, and nothing depends on the WSL networking mode. Each `-service NAME=PATH` is a Unix socket (mode 0600, in a directory its owner created beforehand), owned by root unless `-owner NAME=UID` hands it to that uid.
+
+`envara-wsl-agent connect SOCKET` is the other mode: a Claude Code session starts it as its browser MCP server. It sends the session token from `ENVARA_BROWSER_TOKEN` as the first line, then joins stdin/stdout to the socket until either side ends. Every connection to it becomes one stream to the host as that service name. The agent never names a destination: the host (`electron/wsl-channel.mjs`) decides what each name reaches, or rejects it.
 
 The agent exits, removing its sockets, when stdin ends (exit 0), on SIGTERM/SIGINT/SIGHUP (0), or on the first frame outside the contract (2). With the agent gone, the environment's namespace has no exit left.
 

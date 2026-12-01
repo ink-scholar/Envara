@@ -9,6 +9,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { downloadClaudeNative } from './claude-code-download.mjs';
+import { WslBrowserSessions } from './wsl-browser-channel.mjs';
 import { ENVCTL, rootArgs } from './wsl-distro.mjs';
 import { routeFromProxyUrl } from './wsl-route.mjs';
 import { wslEnvironmentName } from './wsl-environment.mjs';
@@ -38,12 +39,18 @@ export function claudePrivacy(privacy) {
   return mode;
 }
 
+function browserToken(token) {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) throw codeError('Claude 浏览器通道不可用，未启动会话。', 'CLAUDE_BROWSER_UNAVAILABLE');
+  return token;
+}
+
 export class TerminalWslFence {
-  constructor({ distro, environments, downloadClaude = downloadClaudeNative, tempDir = os.tmpdir(), downloadAttempts = 3, retryDelayMs = 2000 }) {
+  constructor({ distro, environments, downloadClaude = downloadClaudeNative, tempDir = os.tmpdir(), downloadAttempts = 3, retryDelayMs = 2000, browserSessions = new WslBrowserSessions() }) {
     if (!distro || !environments) throw new TypeError('TerminalWslFence needs a distro and an environment manager.');
     this.distro = distro; this.environments = environments;
     this.downloadClaude = downloadClaude; this.tempDir = tempDir;
     this.downloadAttempts = downloadAttempts; this.retryDelayMs = retryDelayMs;
+    this.browserSessions = browserSessions;
     this.kind = 'wsl';
   }
 
@@ -168,6 +175,9 @@ export class TerminalWslFence {
     return true;
   }
 
+  /** Lets one Claude Code session reach its browser broker over the channel. */
+  registerBrowser(call) { return this.browserSessions.register(call); }
+
   exclusive(operation) {
     const run = (this.queue ?? Promise.resolve()).then(operation);
     this.queue = run.catch(() => {});
@@ -182,7 +192,8 @@ export class TerminalWslFence {
     if (route.port !== routePort || !['127.0.0.1', '::1'].includes(route.host)) throw codeError('Linux 隔离环境需要本机代理线路。', 'TERMINAL_NETWORK_FENCE_UNAVAILABLE');
     const folder = wslWorkingFolder(cwd), zone = wslTimezone(timezone);
     // A Claude Code session: that login profile's config and the privacy mode.
-    const session = claude ? [claudeAccount(claude.accountId), claudePrivacy(claude.privacy)] : [];
+    const session = claude ? [claudeAccount(claude.accountId), claudePrivacy(claude.privacy),
+      ...(claude.browserToken ? [browserToken(claude.browserToken)] : [])] : [];
     const lease = await this.environments.acquire(profileId, route, { onFailure });
     return {
       executable: this.distro.executable,

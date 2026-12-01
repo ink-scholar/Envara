@@ -116,7 +116,12 @@ export class TerminalBrowserBroker {
     this.protectBrowserOperation = protectBrowserOperation;
     this.sessions = new Map(); this.pending = new Set(); this.closed = false;
   }
-  async createSession({ sessionId, profileId, browserProfileId, context, readSshConnections = null, prepareCredentials = null }) {
+  /** transport 'socket' (macOS): a private Unix-socket server and the stdio
+   *  script Claude starts. 'direct' (Windows Linux environment): no socket or
+   *  script; the caller carries each MCP message to `call`, which goes to the
+   *  same checks and tools. */
+  async createSession({ sessionId, profileId, browserProfileId, context, readSshConnections = null, prepareCredentials = null, transport = 'socket' }) {
+    if (!['socket', 'direct'].includes(transport)) throw fail('Invalid browser transport.', 'CLAUDE_BROWSER_INVALID_BINDING');
     id(sessionId); id(profileId);
     if (!browserProfileId || browserProfileId === 'system') throw fail('Choose an Envara browser for Claude Code.', 'CLAUDE_BROWSER_REQUIRED');
     id(browserProfileId);
@@ -129,6 +134,12 @@ export class TerminalBrowserBroker {
     try {
       const chosen = await this.validateBinding(session, { initial: true });
       session.browser = { profileId: browserProfileId, name: chosen.name };
+      if (transport === 'direct') {
+        if (session.disposed || this.closed) throw fail('Browser session ended.');
+        return { browser: session.browser,
+          call: payload => session.disposed || this.closed ? Promise.reject(fail('This terminal browser session has ended.', 'CLAUDE_BROWSER_SESSION_ENDED')) : this.rpc(session, payload),
+          dispose: () => this.dispose(session) };
+      }
       let temporary = await realpath(os.tmpdir());
       if (Buffer.byteLength(path.join(temporary, 'evb-XXXXXX', 'browser.sock')) > 100) temporary = await realpath('/tmp');
       session.directory = await mkdtemp(path.join(temporary, 'evb-')); await chmod(session.directory, 0o700);

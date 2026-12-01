@@ -830,18 +830,29 @@ test('Windows: a Claude Code session installs into the Linux environment and pas
   fence.installClaude = async options => { installs.push(options); options.onProgress?.({ phase: 'installing', version: '2.1.400' }); return { installed: true, version: '2.1.400' }; };
   fence.claudeStatus = async () => ({ installed: true, version: '2.1.400' });
   fence.status = async () => ({ supported: true, wsl: true, installed: true, outdated: false, bundled: true, running: 0 });
-  const f = await fixture(t, { networkFence: fence, claudePlatform: 'win32', resolveContext: async id => ({ ...(await managedContext(id)), privacy: { mode: 'strict' } }), ptyFactory: recordingPty(launches) });
+  const brokered = [], registered = new Map(), revoked = [];
+  fence.registerBrowser = call => { const token = 'f'.repeat(64); registered.set(token, call); return { token, revoke: () => revoked.push(token) }; };
+  const browserBroker = { createSession: async options => { brokered.push(options); return { browser: { name: 'Fixture browser' }, call: async payload => ({ echoed: payload }), dispose: async () => { brokered.push('disposed'); } }; } };
+  const f = await fixture(t, { networkFence: fence, browserBroker, claudePlatform: 'win32', resolveContext: async id => ({ ...(await managedContext(id)), privacy: { mode: 'strict' } }), ptyFactory: recordingPty(launches) });
   await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
   const session = await f.service.create({ id: 'profile_a', kind: 'claude-code', browserProfileId: 'profile_a' });
+  // The session's browser: the broker's direct transport, reached with a session token.
+  assert.equal(brokered[0].transport, 'direct');
+  assert.equal(brokered[0].browserProfileId, 'profile_a');
+  assert.deepEqual(await registered.get('f'.repeat(64))({ ping: 1 }), { echoed: { ping: 1 } });
   assert.equal(session.kind, 'claude-code');
   assert.equal(session.network.fenceKind, 'wsl');
   // Installed through the environment's own route, never from the host.
   assert.equal(installs.length, 1);
   assert.equal(installs[0].profileId, 'profile_a');
   assert.equal(installs[0].proxyUrl, 'http://runtime-user:runtime-password@127.0.0.1:51234');
-  assert.deepEqual(fence.wraps[0].claude, { accountId: 'default', privacy: { mode: 'strict' } });
+  assert.deepEqual(fence.wraps[0].claude, { accountId: 'default', privacy: { mode: 'strict' }, browserToken: 'f'.repeat(64) });
   assert.equal(launches[0].executable, 'C:\\Windows\\System32\\wsl.exe');
   assert.deepEqual(await f.service.claudeInstallationStatus({ id: 'profile_a' }), { installed: true, version: '2.1.400' });
+  // Closing the session revokes the token and ends the broker binding.
+  await f.service.close({ sessionId: session.sessionId });
+  assert.deepEqual(revoked, ['f'.repeat(64)]);
+  assert.equal(brokered.at(-1), 'disposed');
 });
 
 test('Windows: Claude Code sessions need a set-up Linux environment and only take the official download', async t => {
@@ -850,7 +861,7 @@ test('Windows: Claude Code sessions need a set-up Linux environment and only tak
   await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
   await assert.rejects(f.service.create({ id: 'profile_a', kind: 'claude-code', browserProfileId: 'profile_a' }), { code: 'CLAUDE_LINUX_ENVIRONMENT_REQUIRED' });
   const ready = wslFence();
-  const g = await fixture(t, { networkFence: ready, claudePlatform: 'win32', resolveContext: managedContext, ptyFactory: recordingPty(launches) });
+  const g = await fixture(t, { networkFence: ready, browserBroker: { createSession: async () => assert.fail('no broker session for a refused start') }, claudePlatform: 'win32', resolveContext: managedContext, ptyFactory: recordingPty(launches) });
   await g.service.setDirectory({ id: 'profile_a', path: g.cwd });
   await assert.rejects(g.service.create({ id: 'profile_a', kind: 'claude-code', browserProfileId: 'profile_a', claudeInstallSource: 'local' }), { code: 'CLAUDE_CODE_INSTALL_SOURCE_INVALID' });
   assert.equal(launches.length, 0);

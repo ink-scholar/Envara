@@ -1022,15 +1022,30 @@ export class TerminalService {
           if (session.claudeInstallSource !== 'download') throw codeError('Linux 隔离环境中的 Claude Code 只能经网络下载官方版本。', 'CLAUDE_CODE_INSTALL_SOURCE_INVALID');
           if (!this.wslFence() || !await this.wslFence().available()) throw codeError('Claude Code 会话需要先设置 Linux 隔离环境。', 'CLAUDE_LINUX_ENVIRONMENT_REQUIRED');
           this.assertStarting(session);
+          if (!this.browserBroker) throw codeError('Claude 浏览器通道不可用，未启动会话。', 'CLAUDE_BROWSER_UNAVAILABLE');
         } else if (!this.browserBroker || !linkShim) throw codeError('Claude 浏览器通道不可用，未启动会话。', 'CLAUDE_BROWSER_UNAVAILABLE');
       }
       await this.prepareSessionKeychain(session, directories.home, { required: kind === 'claude-code' && !wslClaude });
       this.assertStarting(session);
       let claudeLaunch = null;
+      let wslBrowserToken = null;
       if (wslClaude) {
         await this.wslFence().installClaude({ profileId: id, proxyUrl: endpoint, signal: session.abortController.signal,
           onProgress: progress => this.installProgress(session, progress) });
         this.assertStarting(session);
+        // The session's browser: the same broker and checks as on macOS,
+        // reached over the environment's channel with a session token that
+        // dies with the binding (close, failure or a lost route).
+        const binding = await this.browserBroker.createSession({ sessionId: session.sessionId, profileId: id, browserProfileId, context: session.launchContext,
+          readSshConnections: () => this.readSessionSshConnections(session), transport: 'direct' });
+        const registration = this.wslFence().registerBrowser(binding.call);
+        const bound = { ...binding, dispose: async () => { registration.revoke(); await binding.dispose(); } };
+        try { this.assertStarting(session); }
+        catch (error) { await this.retainLaunchCleanup(session, 'browserBinding', bound); throw error; }
+        session.browserBinding = bound;
+        session.browserName = binding.browser.name;
+        wslBrowserToken = registration.token;
+        session.secrets.push(registration.token);
       } else if (kind === 'claude-code') {
         const installation = await this.claudeInstaller({ home: directories.home, source: session.claudeInstallSource,
           findHostExecutable: () => this.claudeExecutableResolver({ hostHome: this.hostHome, platform: process.platform, additionalExecutablePaths: this.additionalExecutablePaths }),
@@ -1069,7 +1084,7 @@ export class TerminalService {
       this.assertStarting(session);
       if (wslReady) {
         shell = await wslFence.wrap(shell, { routePort, endpoint, profileId: id, cwd, timezone,
-          claude: wslClaude ? { accountId: account?.id ?? DEFAULT_CLAUDE_ACCOUNT, privacy: session.launchContext.privacy } : null,
+          claude: wslClaude ? { accountId: account?.id ?? DEFAULT_CLAUDE_ACCOUNT, privacy: session.launchContext.privacy, browserToken: wslBrowserToken } : null,
           onFailure: error => { this.markWslFailure(session, error); void this.close({ sessionId: session.sessionId }).catch(() => {}); } });
         session.wslRelease = shell.release;
         session.networkFence = true;

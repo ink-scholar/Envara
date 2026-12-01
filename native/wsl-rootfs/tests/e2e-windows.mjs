@@ -25,8 +25,10 @@ const check = (label, ok, detail = '') => { if (!ok) failures++; console.log(`${
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const distro = new WslDistro({ name: 'EnvaraE2E', installDir: path.join(os.tmpdir(), 'envara-e2e-distro'), rootfsPath, manifestPath });
-const environments = new WslEnvironmentManager({ distro });
-const fence = new TerminalWslFence({ distro, environments, tempDir: path.join(path.dirname(workFolder), 'e2e-staging') });
+const { WslBrowserSessions } = await load('electron/wsl-browser-channel.mjs');
+const browserSessions = new WslBrowserSessions();
+const environments = new WslEnvironmentManager({ distro, services: { browser: browserSessions.service() } });
+const fence = new TerminalWslFence({ distro, environments, browserSessions, tempDir: path.join(path.dirname(workFolder), 'e2e-staging') });
 
 /** A terminal: run commands, read back their output between markers. */
 async function terminal(cwd, claude = null) {
@@ -120,15 +122,33 @@ try {
     const reused = Date.now();
     await fence.installClaude({ profileId: 'e2e-profile', proxyUrl: `http://127.0.0.1:${routePort}` });
     check('an existing installation is reused', Date.now() - reused < 15000, `${Date.now() - reused} ms`);
-    const c = await terminal(workFolder, { accountId: 'work', privacy: 'strict' });
+    // A stand-in for the session's browser broker: answers MCP like it, nothing more.
+    const brokerCalls = [];
+    const browser = fence.registerBrowser(async request => {
+      brokerCalls.push(request.method);
+      if (request.method === 'initialize') return { jsonrpc: '2.0', id: request.id, result: { protocolVersion: request.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'envara-browser', version: '1.0.0' } } };
+      if (request.method === 'tools/list') return { jsonrpc: '2.0', id: request.id, result: { tools: [{ name: 'browser_status', description: 'e2e', inputSchema: { type: 'object', properties: {} } }] } };
+      if (!Object.hasOwn(request, 'id')) return null;
+      return { jsonrpc: '2.0', id: request.id, result: { pong: request.method } };
+    });
+    const c = await terminal(workFolder, { accountId: 'work', privacy: 'strict', browserToken: browser.token });
     const env = await c.run('command -v claude; echo "$CLAUDE_CONFIG_DIR|$DISABLE_TELEMETRY|$DO_NOT_TRACK|$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|$DISABLE_AUTOUPDATER"; ls -ld "$CLAUDE_CONFIG_DIR" | cut -c1-10; claude --version', 60000);
     check('the session runs Envara\'s wrapper with the profile\'s config and strict privacy', /^\/opt\/envara\/bin\/claude\n\/home\/env\/\.envara\/claude\/work\|1\|1\|1\|1\ndrwx------\n.*Claude Code/m.test(env), env.replace(/\n/g, ' | '));
+    const sock = await c.run('ls -ln /run/envara-public/ | tail -n +2; id -u');
+    check('the browser socket is inside the environment, owned by its uid', /^s.* 2001 +2001 .*browser\.sock\n2001$/m.test(sock), sock.replace(/\n/g, ' | '));
+    const ping = await c.run(`printf '%s\\n' '{"jsonrpc":"2.0","id":7,"method":"ping"}' | timeout 20 /opt/envara/envara-wsl-agent connect /run/envara-public/browser.sock`);
+    check('a message through connect reaches the session\'s broker and its answer comes back', /"id":7,"result":\{"pong":"ping"\}/.test(ping), ping);
+    const wrong = await c.run(`printf '%s\\n' '{"jsonrpc":"2.0","id":8,"method":"ping"}' | ENVARA_BROWSER_TOKEN=${'0'.repeat(64)} timeout 20 /opt/envara/envara-wsl-agent connect /run/envara-public/browser.sock; echo "rc=$?"`);
+    check('a wrong token gets nothing back', /^rc=0$/m.test(wrong) && !/"id":8/.test(wrong), wrong.replace(/\n/g, ' | '));
+    const listed = await c.run('timeout 90 claude mcp list 2>&1 | grep -i envara', 120000);
+    check('claude sees envara_browser connected through the channel', /envara_browser.*(✓|connected)/i.test(listed) && brokerCalls.includes('initialize'), `${listed.replace(/\n/g, ' | ')} | broker saw ${[...new Set(brokerCalls)].join(',')}`);
     c.write('claude\r');
     let seen = '';
     for (let i = 0; i < 60 && !/claude\.ai\/oauth|Paste code|theme|Choose the text style|Select login method/i.test(seen); i++) { await sleep(1000); seen = c.screen().slice(-3000); }
     check('claude starts and reaches its first-run / sign-in screen through the isolated network', /claude\.ai\/oauth|Paste code|theme|text style|login method/i.test(seen), seen.split('\n').filter(Boolean).slice(-4).join(' | ').slice(0, 300));
     c.write('\x03'); await sleep(500); c.write('\x03'); await sleep(1000);
     await c.close();
+    browser.revoke();
     await sleep(1000);
     const has = async () => (await distro.run(['-d', distro.name, '-u', 'root', '--exec', '/bin/sh', '-c', `ls -d /var/lib/envara/*/home/.envara/claude/work 2>/dev/null | wc -l`])).stdout.toString().trim();
     const before = await has();

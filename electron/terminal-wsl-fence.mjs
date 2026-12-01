@@ -47,7 +47,22 @@ export class TerminalWslFence {
   /** Read-only: `wsl.exe --list` neither starts WSL nor changes anything. */
   async status() {
     const [bundled, state] = await Promise.all([this.distro.bundled(), this.distro.status()]);
-    return { supported: true, bundled, wsl: state.wsl, installed: state.installed, running: this.environments.running().length };
+    // Only an installed distro is asked (read-only) whether its Envara files match.
+    const outdated = state.installed && bundled ? (await this.distro.outdatedFiles()).length > 0 : false;
+    return { supported: true, bundled, wsl: state.wsl, installed: state.installed, outdated, running: this.environments.running().length };
+  }
+
+  /** Explicit, user-confirmed update of Envara's own files in the distro. */
+  update() {
+    return this.exclusive(async () => {
+      if (this.environments.running().length) throw codeError('请先关闭所有在 Linux 隔离环境中运行的终端。', 'TERMINAL_RUNNING');
+      const state = await this.distro.status();
+      if (!state.installed) throw codeError('Linux 隔离环境尚未设置。', 'WSL_DISTRO_MISSING');
+      this.verified = false;
+      await this.distro.update();
+      this.verified = true;
+      return this.status();
+    });
   }
 
   /** Explicit, user-confirmed import of the bundled rootfs. */

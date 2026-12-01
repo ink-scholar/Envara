@@ -9,7 +9,7 @@ const identifier = (value) => {
 
 export const TERMINAL_METHODS = new Set(['terminalSnapshot', 'renameSavedTerminal', 'removeSavedTerminal', 'reopenSavedTerminal', 'chooseWorkspaceDirectory', 'pickTerminalDirectory', 'openTerminal', 'duplicateTerminal', 'writeTerminal', 'resizeTerminal', 'closeTerminal', 'setTerminalLinkBrowser', 'listClaudeAccounts', 'createClaudeAccount', 'renameClaudeAccount', 'deleteClaudeAccount', 'claudeInstallationStatus', 'listTerminalSshConnections', 'prepareTerminalSshIdentity', 'prepareTerminalSshPassword', 'setTerminalSshPassword', 'forgetTerminalSshPassword', 'saveTerminalSshConnection', 'removeTerminalSshConnection']);
 for (const method of ['setSavedTerminalPinned', 'moveSavedTerminal', 'stageTerminalAttachments', 'commitTerminalAttachments', 'cancelTerminalAttachments']) TERMINAL_METHODS.add(method);
-const LINUX_ENVIRONMENT_METHODS = new Set(['linuxEnvironmentStatus', 'setupLinuxEnvironment', 'removeLinuxEnvironment']);
+const LINUX_ENVIRONMENT_METHODS = new Set(['linuxEnvironmentStatus', 'setupLinuxEnvironment', 'updateLinuxEnvironment', 'removeLinuxEnvironment']);
 for (const method of LINUX_ENVIRONMENT_METHODS) TERMINAL_METHODS.add(method);
 const PROFILE_CONFIGURATION = new Set(['updateProfile', 'deleteProfile']);
 const PROXY_CONFIGURATION = new Set(['saveProxy', 'deleteProxy']);

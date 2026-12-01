@@ -1112,7 +1112,6 @@
   "请先关闭所有在 Linux 隔离环境中运行的终端。": "Schließen Sie zuerst alle Terminals, die in der isolierten Linux-Umgebung laufen.",
   "Linux 隔离环境文件校验失败。": "Die Datei der isolierten Linux-Umgebung hat die Prüfung nicht bestanden.",
   "Linux 隔离环境的清单无效。": "Das Manifest der isolierten Linux-Umgebung ist ungültig.",
-  "Linux 隔离环境版本与应用不一致。": "Die isolierte Linux-Umgebung passt nicht zu dieser App-Version.",
   "Linux 隔离环境启动超时。": "Der Start der isolierten Linux-Umgebung hat zu lange gedauert.",
   "Linux 隔离环境已停止，终端已关闭。": "Die isolierte Linux-Umgebung wurde beendet, daher wurde das Terminal geschlossen.",
   "Linux 隔离环境已退出。": "Die isolierte Linux-Umgebung wurde beendet.",
@@ -1125,5 +1124,16 @@
   "环境时区无法用于 Linux 隔离环境。": "Die Zeitzone der Umgebung kann in der isolierten Linux-Umgebung nicht verwendet werden.",
   "此环境的其他终端仍在使用之前的线路，请先关闭它们。": "Andere Terminals dieser Umgebung nutzen noch die vorherige Route. Schließen Sie sie zuerst.",
   "无法删除此环境在 Linux 隔离环境中的数据。": "Die Daten dieser Umgebung in der isolierten Linux-Umgebung konnten nicht gelöscht werden.",
-  "返回": "Zurück"
+  "返回": "Zurück",
+  "Linux 隔离环境需要更新，请在新建终端时更新。": "Die isolierte Linux-Umgebung muss aktualisiert werden. Aktualisieren Sie sie beim Öffnen eines neuen Terminals.",
+  "正在更新 Linux 隔离环境…": "Isolierte Linux-Umgebung wird aktualisiert…",
+  "更新 Linux 隔离环境": "Isolierte Linux-Umgebung aktualisieren",
+  "更新 Linux 隔离环境？": "Isolierte Linux-Umgebung aktualisieren?",
+  "只替换 Envara 自己的组件，然后重新启动 Linux 隔离环境。各环境的家目录、安装的程序和登录都会保留。": "Nur die eigenen Komponenten von Envara werden ersetzt, danach startet die isolierte Linux-Umgebung neu. Home-Ordner, installierte Programme und Anmeldungen aller Umgebungen bleiben erhalten.",
+  "更新": "Aktualisieren",
+  "Linux 隔离环境需要更新": "Die isolierte Linux-Umgebung muss aktualisiert werden",
+  "这个版本的 Envara 带来了新的组件。更新前，终端不会在其中启动。": "Diese Version von Envara bringt neue Komponenten mit. Bis zur Aktualisierung starten darin keine Terminals.",
+  "更新…": "Aktualisieren…",
+  "更新 Linux 隔离环境失败。": "Die isolierte Linux-Umgebung konnte nicht aktualisiert werden.",
+  "Linux 隔离环境尚未设置。": "Die isolierte Linux-Umgebung ist noch nicht eingerichtet."
 }

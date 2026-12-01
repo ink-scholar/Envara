@@ -20,10 +20,12 @@ import { WSL_ROOTFS } from '../scripts/prepare-wsl-rootfs.mjs';
 import { translate } from '../src/i18n.mjs';
 
 /** A distro stand-in: records commands and keeps an installed flag. */
-function fakeDistro({ wsl = true, installed = false, bundled = true, purgeCode = 0 } = {}) {
+function fakeDistro({ wsl = true, installed = false, bundled = true, purgeCode = 0, outdated = [] } = {}) {
   const calls = [];
   const distro = {
-    name: 'Envara', executable: 'wsl.exe', environment: {}, installed, calls,
+    name: 'Envara', executable: 'wsl.exe', environment: {}, installed, calls, outdated,
+    outdatedFiles: async () => distro.outdated,
+    update: async () => { calls.push('update'); distro.outdated = []; return { version: 2 }; },
     bundled: async () => bundled,
     status: async () => ({ wsl, installed: distro.installed }),
     import: async () => { calls.push('import'); distro.installed = true; return { version: 2 }; },
@@ -38,7 +40,7 @@ const environments = (running = []) => ({ running: () => running, close: async (
 test('status is read-only; setup imports only on request and only what is bundled', async () => {
   const distro = fakeDistro();
   const fence = new TerminalWslFence({ distro, environments: environments() });
-  assert.deepEqual(await fence.status(), { supported: true, bundled: true, wsl: true, installed: false, running: 0 });
+  assert.deepEqual(await fence.status(), { supported: true, bundled: true, wsl: true, installed: false, outdated: false, running: 0 });
   assert.deepEqual(distro.calls, []);
   assert.equal((await fence.setup()).installed, true);
   assert.deepEqual(distro.calls, ['import']);
@@ -63,6 +65,20 @@ test('removal unregisters only when no environment runs, and the next terminal i
   assert.equal(await fence.available(), false);
 });
 
+test('an outdated distro is reported, refuses terminals, and is updated only on request while nothing runs', async () => {
+  const distro = fakeDistro({ installed: true, outdated: ['/opt/envara/envctl'] });
+  distro.verify = async () => { if (distro.outdated.length) throw Object.assign(new Error('Linux 隔离环境需要更新，请在新建终端时更新。'), { code: 'WSL_DISTRO_OUTDATED' }); return { version: 2 }; };
+  const fence = new TerminalWslFence({ distro, environments: environments() });
+  assert.equal((await fence.status()).outdated, true);
+  // Never a silent fallback to an unfenced shell: the terminal start fails.
+  await assert.rejects(fence.available(), { code: 'WSL_DISTRO_OUTDATED' });
+  await assert.rejects(new TerminalWslFence({ distro, environments: environments([{ name: 'x', leases: 1 }]) }).update(), { code: 'TERMINAL_RUNNING' });
+  assert.equal((await fence.update()).outdated, false);
+  assert.deepEqual(distro.calls, ['update']);
+  assert.equal(await fence.available(), true);
+  await assert.rejects(new TerminalWslFence({ distro: fakeDistro(), environments: environments() }).update(), { code: 'WSL_DISTRO_MISSING' });
+});
+
 test('deleting an environment purges its Linux data, and only that environment\'s', async () => {
   const distro = fakeDistro({ installed: true });
   const fence = new TerminalWslFence({ distro, environments: environments() });
@@ -74,7 +90,7 @@ test('deleting an environment purges its Linux data, and only that environment\'
 });
 
 test('the controller exposes the three methods without arguments', async () => {
-  for (const method of ['linuxEnvironmentStatus', 'setupLinuxEnvironment', 'removeLinuxEnvironment']) assert.ok(TERMINAL_METHODS.has(method), method);
+  for (const method of ['linuxEnvironmentStatus', 'setupLinuxEnvironment', 'updateLinuxEnvironment', 'removeLinuxEnvironment']) assert.ok(TERMINAL_METHODS.has(method), method);
   const seen = [];
   const terminal = { linuxEnvironmentStatus: async () => { seen.push('status'); return { supported: false }; },
     setupLinuxEnvironment: async () => { seen.push('setup'); return { installed: true }; }, removeLinuxEnvironment: async () => { seen.push('remove'); return { installed: false }; } };
@@ -94,10 +110,11 @@ test('the packaging gate refuses a rootfs that does not match this checkout', as
   const sha = text => createHash('sha256').update(text).digest('hex');
   await writeFile(path.join(root, 'native', 'wsl-rootfs', 'envctl'), 'VERSION=2\n');
   await writeFile(path.join(root, 'native', 'wsl-rootfs', 'wsl.conf'), '[interop]\n');
+  await writeFile(path.join(root, 'native', 'wsl-rootfs', 'profile-envara.sh'), 'PATH=x\n');
   await writeFile(path.join(root, 'build', 'wsl-rootfs', WSL_ROOTFS.fileName), 'rootfs');
   const manifest = { schema: WSL_ROOTFS.schema, schemaVersion: WSL_ROOTFS.schemaVersion, rootfs: { sha256: sha('rootfs') },
     debian: { snapshot: WSL_ROOTFS.snapshot, releaseSha256: WSL_ROOTFS.releaseSha256, extraPackages: [...WSL_ROOTFS.packages] },
-    envara: { envctl: { version: 2, sha256: sha('VERSION=2\n') }, wslConf: sha('[interop]\n') } };
+    envara: { envctl: { version: 2, sha256: sha('VERSION=2\n') }, wslConf: sha('[interop]\n'), profile: sha('PATH=x\n') } };
   const manifestPath = path.join(root, 'build', 'wsl-rootfs', WSL_ROOTFS.fileName.replace(/\.tar\.gz$/, '.json'));
   await writeFile(manifestPath, JSON.stringify(manifest));
   assert.equal((await verifyWslRootfs({ rootDir: root })).envctlVersion, 2);
@@ -133,6 +150,12 @@ test('the chooser says plainly where the terminal will run, in every state', () 
   assert.match(render({ ...ready, wsl: false, installed: false }), /wsl --install/);
   assert.match(render({ ...ready, bundled: false, installed: false }), /此版本没有附带 Linux 隔离环境/);
   assert.match(render({ ...ready, installed: false, busy: 'setup' }), /正在导入 Linux 隔离环境/);
+  const outdated = render({ ...ready, installed: true, outdated: true });
+  assert.match(outdated, /Linux 隔离环境需要更新/);
+  assert.match(outdated, /更新…/);
+  assert.doesNotMatch(outdated, /在隔离的 Linux 环境中运行/);
+  assert.match(render({ ...ready, installed: true, outdated: true, busy: 'update' }), /正在更新 Linux 隔离环境/);
+  assert.match(render({ ...ready, installed: true, outdated: true }, 'de'), /muss aktualisiert werden/);
   assert.match(render({ status: 'error', error: '无法读取 Linux 隔离环境的状态。' }), /重试/);
   // Every state reads naturally in another language too.
   assert.match(render({ ...ready, installed: false }, 'en'), /This terminal will run directly on Windows/);

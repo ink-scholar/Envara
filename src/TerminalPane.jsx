@@ -275,10 +275,10 @@ export function TerminalDock({ systemPlatform = null, profiles = [], visible = t
   const changeLinuxEnvironment = async action => {
     setLinuxEnvironment(value => ({ ...value, busy: action, actionError: '' }));
     try {
-      const result = await api.call(action === 'setup' ? 'setupLinuxEnvironment' : 'removeLinuxEnvironment', {});
+      const result = await api.call({ setup: 'setupLinuxEnvironment', update: 'updateLinuxEnvironment', remove: 'removeLinuxEnvironment' }[action], {});
       if (mountedRef.current) setLinuxEnvironment({ status: 'ready', ...result });
     } catch (error) {
-      if (mountedRef.current) setLinuxEnvironment(value => ({ ...value, busy: null, actionError: error.message || (action === 'setup' ? '导入 Linux 隔离环境失败。' : '移除 Linux 隔离环境失败。') }));
+      if (mountedRef.current) setLinuxEnvironment(value => ({ ...value, busy: null, actionError: error.message || { setup: '导入 Linux 隔离环境失败。', update: '更新 Linux 隔离环境失败。', remove: '移除 Linux 隔离环境失败。' }[action] }));
     }
   };
   const openNewSessionChooser = () => {

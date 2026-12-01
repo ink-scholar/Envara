@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWslChannel } from '../electron/wsl-channel.mjs';
 import { MAX_CONNECT_HEAD, basicAuthorization, createRouteConnector, rewriteConnectHead, routeFromProxyUrl } from '../electron/wsl-route.mjs';
-import { WslDistro, decodeWslText, parseDistroList, rootArgs, wslProcessEnvironment } from '../electron/wsl-distro.mjs';
+import { UPDATE_SCRIPT, WslDistro, decodeWslText, parseDistroList, rootArgs, wslProcessEnvironment } from '../electron/wsl-distro.mjs';
 import { WslEnvironmentManager, wslEnvironmentName } from '../electron/wsl-environment.mjs';
 import { TerminalWslFence, wslTimezone, wslWorkingFolder } from '../electron/terminal-wsl-fence.mjs';
 
@@ -99,43 +99,101 @@ test('wsl.exe output and arguments', () => {
 function fakeSpawn(answer) {
   const calls = [];
   const spawn = (file, args, options) => {
-    calls.push({ file, args, env: options.env });
+    const call = { file, args, env: options.env, stdin: [] };
+    calls.push(call);
     const child = new EventEmitter();
     child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.stdin.on('data', d => call.stdin.push(d));
     child.kill = () => {};
-    const { code = 0, stdout = '', stderr = '' } = answer(args) ?? {};
-    setImmediate(() => { child.stdout.end(stdout); child.stderr.end(stderr); setImmediate(() => child.emit('close', code)); });
+    const finish = () => {
+      const { code = 0, stdout = '', stderr = '' } = answer(args, Buffer.concat(call.stdin)) ?? {};
+      child.stdout.end(stdout); child.stderr.end(stderr); setImmediate(() => child.emit('close', code));
+    };
+    // Commands that read stdin answer once it has ended.
+    child.stdin.on('finish', () => setImmediate(finish));
     return child;
   };
   return { spawn, calls };
 }
 
-test('the distro is imported only from a rootfs that matches its manifest, then checked', async t => {
+const ENVARA = ['/opt/envara/envctl', '/opt/envara/envara-wsl-agent', '/opt/envara/mihomo', '/etc/wsl.conf', '/etc/profile.d/envara.sh'];
+const digest = text => createHash('sha256').update(text).digest('hex');
+function rootfsManifest(rootfsSha, files) {
+  const [envctl, agent, mihomo, wslConf, profile] = ENVARA.map(file => digest(files[file]));
+  return { schema: 'envara.wsl-rootfs', schemaVersion: 1, rootfs: { sha256: rootfsSha },
+    envara: { envctl: { version: 2, sha256: envctl }, agent: { sha256: agent }, mihomo: { sha256: mihomo }, wslConf, profile } };
+}
+/** A distro stand-in whose Envara files can drift and be updated. */
+function driftingDistro(dir, bundledFiles) {
+  const state = { installed: false, files: null };
+  const { spawn, calls } = fakeSpawn((args, stdin) => {
+    if (args[0] === '--list') return { stdout: Buffer.from(state.installed ? 'Envara\r\n' : 'Other\r\n', 'utf16le') };
+    if (args[0] === '--import') { state.installed = true; state.files = { ...bundledFiles }; return {}; }
+    if (args[0] === '--terminate') return {};
+    if (args.includes('/usr/bin/sha256sum')) return { stdout: ENVARA.filter(file => state.files[file] != null).map(file => `${digest(state.files[file])}  ${file}`).join('\n') + '\n' };
+    if (args.includes('/bin/sh') && args.at(-2) === 'envara-update') {
+      if (stdin.toString() !== 'rootfs bytes') return { code: 1, stderr: 'not the rootfs' };
+      state.files = { ...bundledFiles }; return { stdout: 'updated\n' };
+    }
+    return { code: 1 };
+  });
+  return { spawn, calls, state };
+}
+
+test('the distro is imported only from a rootfs that matches its manifest, then checked file by file', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'envara-wsl-distro-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const rootfsPath = path.join(dir, 'rootfs.tar.gz'), manifestPath = path.join(dir, 'rootfs.json');
   await writeFile(rootfsPath, 'rootfs bytes');
-  const manifest = sha => ({ schema: 'envara.wsl-rootfs', schemaVersion: 1, rootfs: { sha256: sha }, envara: { envctl: { version: 1 } } });
-  await writeFile(manifestPath, JSON.stringify(manifest(createHash('sha256').update('rootfs bytes').digest('hex'))));
-  let installed = false;
-  const { spawn, calls } = fakeSpawn(args => {
-    if (args[0] === '--list') return { stdout: Buffer.from(installed ? 'Envara\r\n' : 'Other\r\n', 'utf16le') };
-    if (args[0] === '--import') { installed = true; return {}; }
-    if (args.includes('version')) return { stdout: 'envctl 1\n' };
-    return { code: 1 };
-  });
+  const files = Object.fromEntries(ENVARA.map(file => [file, `content of ${file}`]));
+  await writeFile(manifestPath, JSON.stringify(rootfsManifest(digest('rootfs bytes'), files)));
+  const { spawn, calls, state } = driftingDistro(dir, files);
   const distro = new WslDistro({ executable: 'wsl.exe', installDir: path.join(dir, 'distro'), rootfsPath, manifestPath, spawn, environment: { SystemRoot: 'C:\\Windows' } });
   assert.deepEqual(await distro.status(), { wsl: true, installed: false });
-  assert.deepEqual(await distro.import(), { version: 1 });
+  assert.deepEqual(await distro.import(), { version: 2 });
   assert.deepEqual(calls[1].args, ['--import', 'Envara', path.join(dir, 'distro'), rootfsPath, '--version', '2']);
-  assert.deepEqual(calls[2].args, ['-d', 'Envara', '-u', 'root', '--exec', '/opt/envara/envctl', 'version']);
+  assert.deepEqual(calls[2].args, ['-d', 'Envara', '-u', 'root', '--exec', '/usr/bin/sha256sum', ...ENVARA]);
   assert.ok(calls.every(call => call.env.WSLENV === ''));
   assert.deepEqual(await distro.status(), { wsl: true, installed: true });
+  assert.deepEqual(await distro.outdatedFiles(), []);
 
-  await writeFile(manifestPath, JSON.stringify(manifest('0'.repeat(64))));
-  await assert.rejects(distro.import(), { code: 'WSL_ROOTFS_INVALID' });
-  await writeFile(manifestPath, JSON.stringify({ ...manifest(createHash('sha256').update('rootfs bytes').digest('hex')), envara: { envctl: { version: 2 } } }));
+  // A file that differs, or is missing, makes the distro outdated.
+  state.files['/opt/envara/envctl'] = 'an older envctl';
+  delete state.files['/etc/profile.d/envara.sh'];
+  assert.deepEqual(await distro.outdatedFiles(), ['/opt/envara/envctl', '/etc/profile.d/envara.sh']);
   await assert.rejects(distro.verify(), { code: 'WSL_DISTRO_OUTDATED' });
+
+  await writeFile(manifestPath, JSON.stringify(rootfsManifest('0'.repeat(64), files)));
+  await assert.rejects(distro.import(), { code: 'WSL_ROOTFS_INVALID' });
+  const { envara, ...incomplete } = rootfsManifest(digest('rootfs bytes'), files);
+  await writeFile(manifestPath, JSON.stringify({ ...incomplete, envara: { envctl: envara.envctl } }));
+  await assert.rejects(distro.manifest(), { code: 'WSL_ROOTFS_INVALID' });
+});
+
+test('an update replaces only Envara\'s files, from the bundled rootfs, then restarts and rechecks the distro', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'envara-wsl-update-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const rootfsPath = path.join(dir, 'rootfs.tar.gz'), manifestPath = path.join(dir, 'rootfs.json');
+  await writeFile(rootfsPath, 'rootfs bytes');
+  const files = Object.fromEntries(ENVARA.map(file => [file, `new ${file}`]));
+  await writeFile(manifestPath, JSON.stringify(rootfsManifest(digest('rootfs bytes'), files)));
+  const { spawn, calls, state } = driftingDistro(dir, files);
+  state.installed = true;
+  state.files = Object.fromEntries(ENVARA.map(file => [file, `old ${file}`]));
+  const distro = new WslDistro({ executable: 'wsl.exe', installDir: path.join(dir, 'distro'), rootfsPath, manifestPath, spawn, environment: {} });
+  assert.equal((await distro.outdatedFiles()).length, 5);
+  assert.deepEqual(await distro.update(), { version: 2 });
+  const update = calls.find(call => call.args.includes('envara-update'));
+  assert.deepEqual(update.args.slice(0, 8), ['-d', 'Envara', '-u', 'root', '--exec', '/bin/sh', '-c', UPDATE_SCRIPT]);
+  // The checks name every Envara file with the manifest digest, relative to the staging directory.
+  assert.equal(update.args.at(-1), ENVARA.map(file => `${digest(files[file])}  .${file}`).join('\n') + '\n');
+  assert.equal(Buffer.concat(update.stdin).toString(), 'rootfs bytes');
+  const order = calls.map(call => call.args.includes('envara-update') ? 'update' : call.args[0] === '--terminate' ? 'terminate' : call.args.includes('/usr/bin/sha256sum') ? 'check' : 'other');
+  assert.deepEqual(order, ['check', 'update', 'terminate', 'check']);
+  assert.deepEqual(await distro.outdatedFiles(), []);
+  // A rootfs that no longer matches its manifest is never sent.
+  await writeFile(rootfsPath, 'altered');
+  await assert.rejects(distro.update(), { code: 'WSL_ROOTFS_INVALID' });
 });
 
 /** A distro whose `envctl serve` is an in-process agent; each serve gets a fake child. */

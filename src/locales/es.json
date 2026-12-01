@@ -1112,7 +1112,6 @@
   "请先关闭所有在 Linux 隔离环境中运行的终端。": "Cierre primero todos los terminales que se ejecutan en el entorno Linux aislado.",
   "Linux 隔离环境文件校验失败。": "El archivo del entorno Linux aislado no superó la verificación.",
   "Linux 隔离环境的清单无效。": "El manifiesto del entorno Linux aislado no es válido.",
-  "Linux 隔离环境版本与应用不一致。": "El entorno Linux aislado no coincide con esta versión de la aplicación.",
   "Linux 隔离环境启动超时。": "El entorno Linux aislado tardó demasiado en iniciarse.",
   "Linux 隔离环境已停止，终端已关闭。": "El entorno Linux aislado se detuvo, así que el terminal se cerró.",
   "Linux 隔离环境已退出。": "El entorno Linux aislado se cerró.",
@@ -1125,5 +1124,16 @@
   "环境时区无法用于 Linux 隔离环境。": "La zona horaria del entorno no se puede usar en el entorno Linux aislado.",
   "此环境的其他终端仍在使用之前的线路，请先关闭它们。": "Otros terminales de este entorno aún usan la ruta anterior. Ciérrelos primero.",
   "无法删除此环境在 Linux 隔离环境中的数据。": "No se pudieron eliminar los datos de este entorno en el entorno Linux aislado.",
-  "返回": "Volver"
+  "返回": "Volver",
+  "Linux 隔离环境需要更新，请在新建终端时更新。": "El entorno Linux aislado necesita una actualización. Actualícelo al abrir un nuevo terminal.",
+  "正在更新 Linux 隔离环境…": "Actualizando el entorno Linux aislado…",
+  "更新 Linux 隔离环境": "Actualizar el entorno Linux aislado",
+  "更新 Linux 隔离环境？": "¿Actualizar el entorno Linux aislado?",
+  "只替换 Envara 自己的组件，然后重新启动 Linux 隔离环境。各环境的家目录、安装的程序和登录都会保留。": "Solo se sustituyen los componentes propios de Envara y después se reinicia el entorno Linux aislado. Se conservan las carpetas personales, los programas instalados y los inicios de sesión de cada entorno.",
+  "更新": "Actualizar",
+  "Linux 隔离环境需要更新": "El entorno Linux aislado necesita una actualización",
+  "这个版本的 Envara 带来了新的组件。更新前，终端不会在其中启动。": "Esta versión de Envara incluye componentes nuevos. Hasta que actualice, los terminales no se iniciarán en él.",
+  "更新…": "Actualizar…",
+  "更新 Linux 隔离环境失败。": "No se pudo actualizar el entorno Linux aislado.",
+  "Linux 隔离环境尚未设置。": "El entorno Linux aislado aún no está configurado."
 }

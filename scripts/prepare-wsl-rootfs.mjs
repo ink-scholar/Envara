@@ -158,6 +158,7 @@ export async function prepareWslRootfs({ rootDir = ROOT, outputDir = path.join(r
           archiveSha256: artifact.archiveSha256, sha256: sha256(binary), license: '/opt/envara/licenses/mihomo' },
         envctl: { path: '/opt/envara/envctl', version: envctlVersion, sha256: sha256(envctl) },
         wslConf: sha256(await readFile(path.join(overlay, 'etc', 'wsl.conf'))),
+        profile: sha256(await readFile(path.join(overlay, 'etc', 'profile.d', 'envara.sh'))),
       },
       sourceDateEpoch: sourceDateEpoch(),
     };

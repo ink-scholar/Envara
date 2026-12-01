@@ -59,7 +59,7 @@ try {
   const t0 = Date.now();
   const a = await terminal(workFolder);
   console.log(`first terminal ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  const id = await a.run('id -un; id -u; echo HOME=$HOME; pwd');
+  const id = await a.run('echo keep > ~/keep.txt; id -un; id -u; echo HOME=$HOME; pwd');
   check('shell runs as the environment uid (>= 2001), not root', /^env-[0-9a-f]{16}\n(\d+)/.test(id) && Number(/\n(\d+)/.exec(id)[1]) >= 2001, id.replace(/\n/g, ' | '));
   check('starts in the chosen Windows folder (drvfs inside the environment)', /\n\/work\/[0-9a-f]{16}$/.test(id));
   const files = await a.run('ls -A | head -5; touch envara-e2e-write.txt && echo wrote');
@@ -108,6 +108,24 @@ try {
   const left = await distro.run(['-d', distro.name, '-u', 'root', '--exec', '/bin/sh', '-c', 'ip netns list; pgrep -c -f "[s]leep 1000" || true; pgrep -c -f "[/]opt/envara/mihomo" || true; ls /run/envara']);
   const lines = left.stdout.toString().trim();
   check('nothing of the environment is left (namespace, background processes, Mihomo)', /^0\n0$/.test(lines), lines.replace(/\n/g, ' | '));
+
+  // Components left by an older Envara: terminals are refused until the
+  // explicit update, which replaces Envara's files and keeps the homes.
+  await distro.run(['-d', distro.name, '-u', 'root', '--exec', '/bin/sh', '-c',
+    "sed -i 's/^VERSION=2$/VERSION=1/; s/^  purge) .*$/  purge) die \\\"no purge in this version\\\" ;;/' /opt/envara/envctl && echo '# older' > /etc/profile.d/envara.sh"]);
+  fence.verified = false;
+  const old = await fence.status();
+  check('components from an older Envara are reported outdated', old.installed && old.outdated, JSON.stringify(old));
+  const refused = await fence.available().then(() => 'started', error => error.code);
+  check('an outdated distro refuses terminals (no unfenced fallback)', refused === 'WSL_DISTRO_OUTDATED', refused);
+  const tu = Date.now();
+  const updated = await fence.update();
+  check('the update brings Envara\'s files back in line', updated.installed && !updated.outdated, `${((Date.now() - tu) / 1000).toFixed(1)} s`);
+  const again = await terminal(workFolder);
+  const kept = await again.run('cat ~/keep.txt; id -u');
+  check('the home and uid survive the update', /^keep\n2001$/.test(kept), kept.replace(/\n/g, ' | '));
+  await again.close();
+  await sleep(1000);
 
   // Deleting the environment deletes its Linux home (sign-ins) and account.
   const name = (await import(pathToFileURL(path.join(repo, 'electron/wsl-environment.mjs')).href)).wslEnvironmentName('e2e-profile');

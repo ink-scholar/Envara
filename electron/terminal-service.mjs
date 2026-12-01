@@ -1382,6 +1382,12 @@ export class TerminalService {
     if (this.closed) throw codeError('应用正在退出。', 'APP_CLOSING');
     return fence.setup();
   }
+  async updateLinuxEnvironment() {
+    const fence = this.wslFence();
+    if (!fence) throw codeError('此系统不使用 Linux 隔离环境。', 'WSL_UNSUPPORTED');
+    if (this.wslSessionsOpen()) throw codeError('请先关闭所有在 Linux 隔离环境中运行的终端。', 'TERMINAL_RUNNING');
+    return fence.update();
+  }
   async removeLinuxEnvironment() {
     const fence = this.wslFence();
     if (!fence) throw codeError('此系统不使用 Linux 隔离环境。', 'WSL_UNSUPPORTED');

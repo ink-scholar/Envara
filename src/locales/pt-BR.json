@@ -1112,7 +1112,6 @@
   "请先关闭所有在 Linux 隔离环境中运行的终端。": "Feche primeiro todos os terminais em execução no ambiente Linux isolado.",
   "Linux 隔离环境文件校验失败。": "O arquivo do ambiente Linux isolado não passou na verificação.",
   "Linux 隔离环境的清单无效。": "O manifesto do ambiente Linux isolado é inválido.",
-  "Linux 隔离环境版本与应用不一致。": "O ambiente Linux isolado não corresponde a esta versão do aplicativo.",
   "Linux 隔离环境启动超时。": "O ambiente Linux isolado demorou demais para iniciar.",
   "Linux 隔离环境已停止，终端已关闭。": "O ambiente Linux isolado parou, então o terminal foi fechado.",
   "Linux 隔离环境已退出。": "O ambiente Linux isolado foi encerrado.",
@@ -1125,5 +1124,16 @@
   "环境时区无法用于 Linux 隔离环境。": "O fuso horário do ambiente não pode ser usado no ambiente Linux isolado.",
   "此环境的其他终端仍在使用之前的线路，请先关闭它们。": "Outros terminais deste ambiente ainda usam a rota anterior. Feche-os primeiro.",
   "无法删除此环境在 Linux 隔离环境中的数据。": "Não foi possível excluir os dados deste ambiente no ambiente Linux isolado.",
-  "返回": "Voltar"
+  "返回": "Voltar",
+  "Linux 隔离环境需要更新，请在新建终端时更新。": "O ambiente Linux isolado precisa ser atualizado. Atualize-o ao abrir um novo terminal.",
+  "正在更新 Linux 隔离环境…": "Atualizando o ambiente Linux isolado…",
+  "更新 Linux 隔离环境": "Atualizar o ambiente Linux isolado",
+  "更新 Linux 隔离环境？": "Atualizar o ambiente Linux isolado?",
+  "只替换 Envara 自己的组件，然后重新启动 Linux 隔离环境。各环境的家目录、安装的程序和登录都会保留。": "Somente os componentes próprios do Envara são substituídos e, em seguida, o ambiente Linux isolado é reiniciado. As pastas pessoais, os programas instalados e os logins de cada ambiente são mantidos.",
+  "更新": "Atualizar",
+  "Linux 隔离环境需要更新": "O ambiente Linux isolado precisa ser atualizado",
+  "这个版本的 Envara 带来了新的组件。更新前，终端不会在其中启动。": "Esta versão do Envara traz novos componentes. Até você atualizar, os terminais não serão iniciados nele.",
+  "更新…": "Atualizar…",
+  "更新 Linux 隔离环境失败。": "Não foi possível atualizar o ambiente Linux isolado.",
+  "Linux 隔离环境尚未设置。": "O ambiente Linux isolado ainda não foi configurado."
 }

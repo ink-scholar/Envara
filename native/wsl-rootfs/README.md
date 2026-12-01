@@ -46,6 +46,10 @@ Envara always calls it through `wsl.exe --exec`, which passes every argument unc
 
 drvfs limits: without `metadata`, `chmod` does not persist and files show as 0755; git notices and sets `core.fileMode=false` for repositories it creates. Linux owners that another WSL distro already stored in a folder (its own `metadata` mount) are honoured by drvfs in any case, so such files are read-only inside Envara environments. With `metadata` it would be worse: files one environment creates would be read-only for every other environment.
 
+## Updating an installed distro
+
+Installing a newer Envara replaces the app, not the imported distro. `WslDistro.outdatedFiles()` compares the digests of Envara's five files in the distro (`/opt/envara/envctl`, `/opt/envara/envara-wsl-agent`, `/opt/envara/mihomo`, `/etc/wsl.conf`, `/etc/profile.d/envara.sh`) with the manifest; any difference refuses terminals until the user confirms an update. `WslDistro.update()` does not rely on the distro's envctl: it passes `UPDATE_SCRIPT` through `--exec /bin/sh -c`, streams the bundled rootfs on stdin, extracts only those files (and the Mihomo licenses) into a staging directory, checks every one against the manifest, renames them into place, then terminates the distro so `wsl.conf` applies. Homes, accounts and Debian packages are untouched.
+
 ## Windows acceptance
 
 `tests/e2e-windows.mjs` runs the real Windows-side modules (`WslDistro`, `WslEnvironmentManager`, `TerminalWslFence`) with node-pty/ConPTY against a separately named distro, and unregisters it afterwards (`--keep` leaves it):

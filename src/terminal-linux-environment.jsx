@@ -10,7 +10,20 @@ export function TerminalLinuxEnvironment({ t, state, pending, removable, onActio
   if (state.status === 'error' || state.error) return <div className="terminal-account-error" role="status"><span>{t(state.error || '无法读取 Linux 隔离环境的状态。')}</span><button className="terminal-text-button" onClick={onRetry}>{t('重试')}</button></div>;
   const act = action => { setConfirm(null); void onAction(action); };
   const actionError = state.actionError && <p className="terminal-new-session-error" role="status">{t(state.actionError)}</p>;
-  if (busy) return <p className="terminal-claude-note" role="status"><strong>{t(busy === 'setup' ? '正在导入 Linux 隔离环境…' : '正在移除 Linux 隔离环境…')}</strong></p>;
+  if (busy) return <p className="terminal-claude-note" role="status"><strong>{t(busy === 'setup' ? '正在导入 Linux 隔离环境…' : busy === 'update' ? '正在更新 Linux 隔离环境…' : '正在移除 Linux 隔离环境…')}</strong></p>;
+
+  if (state.installed && state.outdated) {
+    if (confirm === 'update') return <div className="terminal-account-editor terminal-linux-environment" role="group" aria-label={t('更新 Linux 隔离环境')}>
+      <p><strong>{t('更新 Linux 隔离环境？')}</strong></p>
+      <p>{t('只替换 Envara 自己的组件，然后重新启动 Linux 隔离环境。各环境的家目录、安装的程序和登录都会保留。')}</p>
+      <div className="terminal-account-actions"><button className="terminal-text-button" onClick={() => setConfirm(null)}>{t('返回')}</button><button className="terminal-text-button terminal-start-button" disabled={!!pending} onClick={() => act('update')}>{t('更新')}</button></div>
+    </div>;
+    return <div className="terminal-linux-environment-status">
+      <p className="terminal-claude-note"><strong>{t('Linux 隔离环境需要更新')}</strong><span>{t('这个版本的 Envara 带来了新的组件。更新前，终端不会在其中启动。')}</span></p>
+      <button className="terminal-text-button terminal-account-manage" disabled={!!pending} onClick={() => setConfirm('update')}>{t('更新…')}</button>
+      {actionError}
+    </div>;
+  }
 
   if (state.installed) {
     if (confirm === 'remove') return <div className="terminal-account-editor terminal-linux-environment" role="group" aria-label={t('移除 Linux 隔离环境')}>

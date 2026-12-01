@@ -10,6 +10,37 @@ import path from 'node:path';
 
 export const WSL_DISTRO_NAME = 'Envara';
 export const ENVCTL = '/opt/envara/envctl';
+/** Envara's own files in the distro, with where the manifest keeps their digests. */
+export const ENVARA_FILES = Object.freeze([
+  [manifest => manifest.envara?.envctl?.sha256, '/opt/envara/envctl'],
+  [manifest => manifest.envara?.agent?.sha256, '/opt/envara/envara-wsl-agent'],
+  [manifest => manifest.envara?.mihomo?.sha256, '/opt/envara/mihomo'],
+  [manifest => manifest.envara?.wslConf, '/etc/wsl.conf'],
+  [manifest => manifest.envara?.profile, '/etc/profile.d/envara.sh'],
+]);
+export function envaraFileDigests(manifest) {
+  return Object.fromEntries(ENVARA_FILES.map(([digest, file]) => [file, digest(manifest)]));
+}
+/* Runs as root inside the distro: stdin is the bundled rootfs, $1 the
+ * sha256sum lines for the files to take from it. Nothing is replaced unless
+ * every file matches; each one then moves into place by rename. */
+export const UPDATE_SCRIPT = `set -eu
+stage=$(mktemp -d /var/tmp/envara-update.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+tar -xzf - -C "$stage" ./opt/envara ./etc/wsl.conf ./etc/profile.d/envara.sh
+cd "$stage"
+printf '%s' "$1" | sha256sum --quiet -c -
+for f in opt/envara/envctl opt/envara/envara-wsl-agent opt/envara/mihomo etc/wsl.conf etc/profile.d/envara.sh; do
+  mkdir -p "/$(dirname "$f")"
+  cp -p "$f" "/$f.envara-new"
+  chown 0:0 "/$f.envara-new"
+  mv -f "/$f.envara-new" "/$f"
+done
+rm -rf /opt/envara/licenses.envara-new
+cp -a opt/envara/licenses /opt/envara/licenses.envara-new
+rm -rf /opt/envara/licenses
+mv /opt/envara/licenses.envara-new /opt/envara/licenses
+echo updated`;
 const codeError = (message, code, detail = null) => Object.assign(new Error(message), { code, ...(detail ? { detail } : {}) });
 
 export function wslExecutable(environment = process.env) {
@@ -98,14 +129,9 @@ export class WslDistro {
   async manifest() {
     const manifest = JSON.parse(await readFile(this.manifestPath, 'utf8'));
     if (manifest?.schema !== 'envara.wsl-rootfs' || manifest.schemaVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.rootfs?.sha256 ?? '')
-      || !Number.isSafeInteger(manifest.envara?.envctl?.version)) throw codeError('Linux 隔离环境的清单无效。', 'WSL_ROOTFS_INVALID');
+      || !Number.isSafeInteger(manifest.envara?.envctl?.version)
+      || Object.values(envaraFileDigests(manifest)).some(digest => !/^[a-f0-9]{64}$/.test(digest ?? ''))) throw codeError('Linux 隔离环境的清单无效。', 'WSL_ROOTFS_INVALID');
     return manifest;
-  }
-
-  async envctlVersion() {
-    const result = await this.run(rootArgs(this.name, [ENVCTL, 'version']), { timeoutMs: 60000 });
-    const match = /^envctl (\d+)$/m.exec(result.stdout.toString('utf8'));
-    return result.code === 0 && match ? Number(match[1]) : null;
   }
 
   /** Imports the bundled rootfs after checking it against its manifest. */
@@ -121,12 +147,54 @@ export class WslDistro {
     return this.verify(manifest);
   }
 
-  /** The installed distro must run the envctl this app was built with. */
+  /** Digests of Envara's own files as installed; a missing file reads as null. */
+  async installedDigests() {
+    const files = ENVARA_FILES.map(([, file]) => file);
+    const result = await this.run(rootArgs(this.name, ['/usr/bin/sha256sum', ...files]), { timeoutMs: 60000 });
+    const found = Object.fromEntries(result.stdout.toString('utf8').split('\n').map(line => /^([a-f0-9]{64}) [ *](\/\S+)$/.exec(line)).filter(Boolean).map(m => [m[2], m[1]]));
+    return Object.fromEntries(files.map(file => [file, found[file] ?? null]));
+  }
+
+  /** Envara's files that differ from what this app carries (empty when current). */
+  async outdatedFiles(manifest = null) {
+    manifest ??= await this.manifest();
+    const expected = envaraFileDigests(manifest), installed = await this.installedDigests();
+    return Object.keys(expected).filter(file => installed[file] !== expected[file]);
+  }
+
+  /** The installed distro must hold exactly the Envara files this app was built with. */
   async verify(manifest = null) {
     manifest ??= await this.manifest();
-    const version = await this.envctlVersion();
-    if (version !== manifest.envara.envctl.version) throw codeError('Linux 隔离环境版本与应用不一致。', 'WSL_DISTRO_OUTDATED');
-    return { version };
+    const outdated = await this.outdatedFiles(manifest);
+    if (outdated.length) throw Object.assign(codeError('Linux 隔离环境需要更新，请在新建终端时更新。', 'WSL_DISTRO_OUTDATED'), { files: outdated });
+    return { version: manifest.envara.envctl.version };
+  }
+
+  /** Replaces only Envara's own files with the bundled ones; homes, accounts
+   *  and Debian packages stay. Works whatever envctl the distro has: the
+   *  script comes from here and the files from the bundled rootfs (stdin),
+   *  all checked against the manifest before anything is replaced. */
+  async update() {
+    const manifest = await this.manifest();
+    if (await fileSha256(this.rootfsPath) !== manifest.rootfs.sha256) throw codeError('Linux 隔离环境文件校验失败。', 'WSL_ROOTFS_INVALID');
+    const checks = Object.entries(envaraFileDigests(manifest)).map(([file, digest]) => `${digest}  .${file}`).join('\n') + '\n';
+    const result = await new Promise((resolve, reject) => {
+      const child = this.spawnImpl(this.executable, rootArgs(this.name, ['/bin/sh', '-c', UPDATE_SCRIPT, 'envara-update', checks]),
+        { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: this.environment });
+      const err = [];
+      child.stderr.on('data', d => err.push(d)); child.stdout.resume();
+      child.on('error', error => reject(codeError('无法运行 WSL。', 'WSL_UNAVAILABLE', error.message)));
+      child.on('close', code => resolve({ code, stderr: Buffer.concat(err).toString('utf8') }));
+      child.stdin.on('error', () => {});
+      createReadStream(this.rootfsPath).on('error', () => child.stdin.destroy()).pipe(child.stdin);
+    });
+    if (result.code !== 0) {
+      console.warn(`Envara Linux environment update failed: ${result.stderr.trim().slice(0, 600)}`);
+      throw codeError('更新 Linux 隔离环境失败。', 'WSL_UPDATE_FAILED');
+    }
+    // wsl.conf applies from the next start of the distro.
+    await this.run(['--terminate', this.name], { timeoutMs: 60000 });
+    return this.verify(manifest);
   }
 
   async unregister() {

@@ -266,7 +266,8 @@ yyb 上的验证（`wsl --import EnvaraRootfsTest`，内核 6.18）：
 - 首次导入和移除（同日稍后）：新建终端时，Windows 上选择了网络出口，就显示此终端会在哪里运行。已导入：「在隔离的 Linux 环境中运行」；未导入：「此终端将直接在 Windows 上运行」，并附「设置 Linux 隔离环境…」，确认说明（约 250 MB、导入到 Envara 数据目录、可随时移除）后才导入；没有 WSL 2 时提示以管理员身份运行 `wsl --install`，Envara 不替用户安装。状态检查只运行 `wsl.exe --list`，不启动 WSL、不改动任何东西。移除要再次确认，有 WSL 终端在运行时拒绝，只能从主窗口发起（单一环境的终端窗口不能删除所有环境的数据）。删除一个 Envara 环境时，`envctl purge` 删除它在发行版里的家目录（含登录）和账户。文字有 9 种语言。
 - 打包：Windows 安装包带上 `build/wsl-rootfs` 里的 rootfs 和 manifest。`npm run dist:win` 先运行 `npm run wsl:verify`：rootfs 必须与 manifest 一致，而且是用当前代码的 envctl 和 wsl.conf 构建的，否则拒绝打包。rootfs 要在有 Docker 的机器上用 `npm run wsl:rootfs` 构建后拷到 Windows 构建机。
 - 验收脚本增加了经 `status()`/`setup()` 的真实导入流程和 purge 检查，在 yyb 上 21 项全部通过（rootfs sha256 `6177a96d…`，envctl 2）。
-- 还没有：用安装包在 Windows 上做界面验收；envctl 或 agent 升级时如何更新已导入的发行版（目前版本不一致会报错，只能移除后重新设置，会丢失各环境在其中的家目录）；Claude Code 专用终端类型（目前在 WSL 普通终端里可以自己安装 Claude）；终端链接点击。
+- 安装包界面验收（第 6 轮，`docs/windows-test-plan.md` §4）：安装版里经界面导入、开终端、移除都按预期工作，详见测试计划。
+- 还没有：envctl 或 agent 升级时如何更新已导入的发行版（目前版本不一致会报错，只能移除后重新设置，会丢失各环境在其中的家目录）；Claude Code 专用终端类型（目前在 WSL 普通终端里可以自己安装 Claude）；终端链接点击。
 
 实测中发现并修正的问题：
 - `wsl.exe -- 命令` 会经 shell 重新解析参数（`$`、引号、分号都会变），`wsl.exe --exec` 原样传递（含空格、中文、空参数），所以 Envara 一律用 `--exec`。
@@ -284,7 +285,7 @@ yyb 上的验证（`wsl --import EnvaraRootfsTest`，内核 6.18）：
 
 ### 落地需要的工作
 
-1. 发行版：随 Envara 提供一个最小 rootfs（带校验），首次使用时 `wsl --import` 为 Envara 专用发行版；关闭 interop 和 Windows PATH；卸载时注销。rootfs 构建已完成（Debian 13 slim，见实测五）；导入、版本检查、首次导入和移除的界面、打包都已实现（见实测六）；还没有用安装包在 Windows 上验收，也还没有已导入发行版的升级方式。用户需要先装好 WSL2（首次需要管理员，可能要重启）。
+1. 发行版：随 Envara 提供一个最小 rootfs（带校验），首次使用时 `wsl --import` 为 Envara 专用发行版；关闭 interop 和 Windows PATH；卸载时注销。rootfs 构建已完成（Debian 13 slim，见实测五）；导入、版本检查、首次导入和移除的界面、打包都已实现（见实测六）；安装包界面已在 yyb 上验收（第 6 轮）；还没有已导入发行版的升级方式。用户需要先装好 WSL2（首次需要管理员，可能要重启）。
 2. 命名空间管理：每个环境一个命名空间，启动或关闭终端时创建和清理；环境的挂载命名空间要盖住 WSL 通往 Windows 的路径（`/run/WSL`、`/mnt/wslg`、`/usr/lib/wsl` 和 9p 挂载，见实测五）。已实现：`envctl` 加 `electron/wsl-environment.mjs`，见实测六；`/etc/netns/<ns>/resolv.conf` 指向 fake-ip；所有进程不继承代理变量。
 3. 路由：命名空间内的中继经 Unix 套接字和 wsl.exe stdio 通道（见实测二）接到该环境已有的认证路由（Mihomo 节点），不经过用户自己的代理客户端。通道协议 `envara-wsl-channel/1`（逐流窗口、半关闭、违规即断开）已实现：主机端 `electron/wsl-channel.mjs`（`tests/wsl-channel.test.mjs`），发行版端 `native/wsl-agent`（Go，`go test` 加上通过 `docker run -i` stdio 的互通测试，均在本机 Docker 通过；2026-11-29 在 yyb 上经真实 wsl.exe 通过，见实测四末尾）。已接入终端服务（实测六），线路凭据由 Windows 侧加上，不进入发行版。
 4. 文件：用挂载命名空间只暴露该环境的家目录和用户显式选择的 Windows 文件夹（drvfs，不用 `metadata`，原因见实测六），不暴露 Windows 用户目录和 SSH 私钥；shell 不能以 root 运行。界面提示 Windows 文件夹较慢、Windows 侧改动不触发文件监听。

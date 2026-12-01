@@ -16,7 +16,7 @@ export function TerminalLinuxEnvironment({ t, state, pending, removable, onActio
     if (confirm === 'remove') return <div className="terminal-account-editor terminal-linux-environment" role="group" aria-label={t('移除 Linux 隔离环境')}>
       <p><strong>{t('移除 Linux 隔离环境？')}</strong></p>
       <p>{t('所有环境在其中的家目录、安装的程序和登录都会删除。Windows 文件夹中的文件不受影响。')}</p>
-      <div className="terminal-account-actions"><button className="terminal-text-button" onClick={() => setConfirm(null)}>{t('取消')}</button><button className="terminal-text-button terminal-account-delete" disabled={!!pending} onClick={() => act('remove')}>{t('移除')}</button></div>
+      <div className="terminal-account-actions"><button className="terminal-text-button" onClick={() => setConfirm(null)}>{t('返回')}</button><button className="terminal-text-button terminal-account-delete" disabled={!!pending} onClick={() => act('remove')}>{t('移除')}</button></div>
     </div>;
     return <div className="terminal-linux-environment-status">
       <p className="terminal-claude-note"><strong>{t('在隔离的 Linux 环境中运行')}</strong><span>{t('所有连接只经过所选网络，只能看到所选工作目录。工作目录中的文件读写比 Linux 家目录慢。')}</span></p>
@@ -31,7 +31,7 @@ export function TerminalLinuxEnvironment({ t, state, pending, removable, onActio
   if (confirm === 'setup') return <div className="terminal-account-editor terminal-linux-environment" role="group" aria-label={t('设置 Linux 隔离环境')}>
     <p><strong>{t('设置 Linux 隔离环境？')}</strong></p>
     <p>{t('Envara 会把约 250 MB 的 Linux 环境（WSL 2）导入到自己的数据目录。之后，选择了网络出口的终端都在其中运行：每个环境有独立的账户和家目录，所有连接只经过所选网络，只能看到所选工作目录。可以随时移除。')}</p>
-    <div className="terminal-account-actions"><button className="terminal-text-button" onClick={() => setConfirm(null)}>{t('取消')}</button><button className="terminal-text-button terminal-start-button" disabled={!!pending} onClick={() => act('setup')}>{t('导入')}</button></div>
+    <div className="terminal-account-actions"><button className="terminal-text-button" onClick={() => setConfirm(null)}>{t('返回')}</button><button className="terminal-text-button terminal-start-button" disabled={!!pending} onClick={() => act('setup')}>{t('导入')}</button></div>
   </div>;
   return <div className="terminal-linux-environment-status">
     <p className="terminal-claude-note">{direct}<span>{t('只有支持代理设置的程序经过所选网络，其他程序可能直接联网。')}</span></p>

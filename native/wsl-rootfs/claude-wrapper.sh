@@ -10,9 +10,12 @@ if [ ! -x "$real" ]; then
 fi
 # The session's Envara browser, through the channel; the token (64 hex
 # digits, checked by envctl) is this session's and is refused once it ends.
+# --mcp-config takes a list of values: --settings must follow it, so that the
+# user's own arguments are never read as more config files.
 case ${ENVARA_BROWSER_TOKEN-} in
   ????????????????????????????????????????????????????????????????)
-    exec "$real" --settings '{"forceLoginMethod":"claudeai"}' --mcp-config \
-      "{\"mcpServers\":{\"envara_browser\":{\"type\":\"stdio\",\"command\":\"/opt/envara/envara-wsl-agent\",\"args\":[\"connect\",\"/run/envara-public/browser.sock\"],\"env\":{\"ENVARA_BROWSER_TOKEN\":\"$ENVARA_BROWSER_TOKEN\"}}}}" "$@" ;;
+    exec "$real" --mcp-config \
+      "{\"mcpServers\":{\"envara_browser\":{\"type\":\"stdio\",\"command\":\"/opt/envara/envara-wsl-agent\",\"args\":[\"connect\",\"/run/envara-public/browser.sock\"],\"env\":{\"ENVARA_BROWSER_TOKEN\":\"$ENVARA_BROWSER_TOKEN\"}}}}" \
+      --settings '{"forceLoginMethod":"claudeai"}' "$@" ;;
 esac
 exec "$real" --settings '{"forceLoginMethod":"claudeai"}' "$@"

@@ -279,7 +279,8 @@ yyb 上的验证（`wsl --import EnvaraRootfsTest`，内核 6.18）：
     - 发行版端：agent 新增 `connect` 模式（Claude 把它当作 stdio MCP 服务启动：先发会话令牌一行，再接通 stdin/stdout）；serve 时多一个 `browser` 服务，套接字由 `-owner browser=<uid>` 交给环境 uid（0600）。envctl 4 在 `up` 时建 `$RUN/public`，admin 层在盖住 `/run/envara` 之前把它绑定到 `/run/envara-public`，所以只有该环境看得到；`exec` 的第 6 个参数是会话令牌，包装脚本据此给 Claude 加 `--mcp-config`（令牌放在 MCP 服务自己的 `env` 里，不依赖 Claude 是否转发环境变量）。
     - Windows 端：浏览器服务（broker）新增 `direct` 传输：不建套接字、不复制脚本，直接调用同一个 `rpc()`。`electron/wsl-browser-channel.mjs` 为每条 `browser` 流读取首行令牌（限长），找到对应会话后，用和 macOS 相同的 `runBrowserMcp()` 处理后续消息；未知、已撤销或格式错误的令牌什么也得不到。会话结束、失败或线路丢失时 broker 绑定被释放，令牌同时撤销。
     - 测试：broker 的 `direct` 传输、令牌门控、Go 的 `connect` 与 `-owner` 都有单元测试；macOS 的套接字传输测试照常通过。
-    - yyb 验收待做：第一次运行时 yyb 的 Clash 在下载 Claude 时超时，随后完全无法建立 TLS 连接（与 Envara 无关，宿主机直接 curl 也一样）。验收脚本已加入四项检查（套接字归环境 uid、经 `connect` 的消息到达会话并返回、错误令牌无回应、`claude mcp list` 显示 `envara_browser` 已连接），等网络恢复后运行。
+    - 验收中发现并修好的问题：`--mcp-config` 接受多个值，包装脚本原先把它放在用户参数前面，用户自己的参数（如 `claude mcp list`）被当成了配置文件。现在 `--settings` 紧跟其后结束列表。另外 `claude mcp list` 只列出保存过的服务，不包括 `--mcp-config` 传入的，所以不能用它检查；未登录时 `claude -p` 仍会先启动 MCP 服务再拒绝回答，验收改用它。
+    - yyb 验收（rootfs `3688f2fa…`，envctl 4，用一个只回答 MCP 的替身代替真实浏览器服务）：套接字在环境里、归 uid 2001、权限 600；带会话令牌经 `connect` 的消息到达 Windows 侧并返回；错误令牌没有回应；Claude 启动时经通道完整完成 MCP 握手（`server/discover`、`initialize`、`notifications/initialized`、`tools/list`）。连同 Claude 安装、首次运行界面、隔离、更新和 purge，验收脚本 33 项全部通过。真实浏览器操作要等登录真实账号后验证。
   - 还没有：安装版里的 Claude 会话界面验收。
 - 还没有：终端链接点击（不做：用户复制链接到环境浏览器即可）。
 

@@ -140,8 +140,12 @@ try {
     check('a message through connect reaches the session\'s broker and its answer comes back', /"id":7,"result":\{"pong":"ping"\}/.test(ping), ping);
     const wrong = await c.run(`printf '%s\\n' '{"jsonrpc":"2.0","id":8,"method":"ping"}' | ENVARA_BROWSER_TOKEN=${'0'.repeat(64)} timeout 20 /opt/envara/envara-wsl-agent connect /run/envara-public/browser.sock; echo "rc=$?"`);
     check('a wrong token gets nothing back', /^rc=0$/m.test(wrong) && !/"id":8/.test(wrong), wrong.replace(/\n/g, ' | '));
-    const listed = await c.run('timeout 90 claude mcp list 2>&1 | grep -i envara', 120000);
-    check('claude sees envara_browser connected through the channel', /envara_browser.*(✓|connected)/i.test(listed) && brokerCalls.includes('initialize'), `${listed.replace(/\n/g, ' | ')} | broker saw ${[...new Set(brokerCalls)].join(',')}`);
+    // Signed out, `claude -p` still starts its MCP servers before refusing to
+    // answer: the broker must see Claude's whole MCP handshake. (`claude mcp
+    // list` shows only saved servers, not those given with --mcp-config.)
+    const printed = await c.run('timeout 90 claude -p hi 2>&1 | tail -2', 120000);
+    check('claude starts the browser MCP and completes its handshake through the channel', brokerCalls.includes('initialize') && brokerCalls.includes('tools/list'),
+      `${printed.replace(/\n/g, ' | ')} | broker saw ${[...new Set(brokerCalls)].join(',')}`);
     c.write('claude\r');
     let seen = '';
     for (let i = 0; i < 60 && !/claude\.ai\/oauth|Paste code|theme|Choose the text style|Select login method/i.test(seen); i++) { await sleep(1000); seen = c.screen().slice(-3000); }

@@ -57,9 +57,13 @@ valid_account() { [ ${#1} -ge 1 ] && [ ${#1} -le 96 ] && case $1 in *[!A-Za-z0-9
 valid_version() { printf '%s' "$1" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' && [ ${#1} -le 80 ]; }
 # Anything inside NAME's home runs as NAME's uid: the home belongs to that
 # user, and root following paths there could be led elsewhere by a symlink.
+# It sees the home where the environment does, /home/env: root binds it in a
+# private mount namespace (the source sits under root-only /var/lib/envara,
+# which that uid cannot even traverse), then drops to the uid.
 as_env() {
-  setpriv --reuid="$UID_N" --regid="$UID_N" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
-    env -i HOME="$DATA/home" PATH=/usr/bin:/bin "$@"
+  unshare -m --propagation private sh -ec 'mount --bind "$1" /home/env; shift; exec "$@"' - "$DATA/home" \
+    setpriv --reuid="$UID_N" --regid="$UID_N" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+    env -i HOME=/home/env PATH=/usr/bin:/bin "$@"
 }
 
 setvars() {
@@ -249,7 +253,7 @@ claude_account_remove() {
   valid_account "$2" || die "invalid Claude login profile"
   [ -f "$DATA/uid" ] || return 0
   UID_N=$(cat "$DATA/uid")
-  as_env rm -rf "$DATA/home/.envara/claude/$2"
+  as_env sh -c 'rm -rf "$HOME/.envara/claude/$1"' - "$2"
   echo removed
 }
 

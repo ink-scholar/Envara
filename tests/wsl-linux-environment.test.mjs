@@ -108,6 +108,34 @@ test('Claude Code goes into the environment from the official download, and a se
   await assert.rejects(launcher.wrap(null, { routePort: 1, endpoint: 'http://127.0.0.1:1', profileId: 'p', cwd: 'C:\\work', timezone: 'UTC', claude: { accountId: '../x', privacy: 'standard' } }), { code: 'CLAUDE_ACCOUNT_INVALID' });
 });
 
+test('a dropped connection is retried a bounded number of times; an integrity failure never is', async t => {
+  const dir = await (await import('node:fs/promises')).mkdtemp(path.join(os.tmpdir(), 'envara-wsl-retry-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const distro = fakeDistro({ installed: true });
+  let installed = null;
+  distro.run = async () => ({ code: 0, stdout: Buffer.from(installed ? `claude ${installed}\n` : 'claude none\n'), stderr: Buffer.from('') });
+  distro.runWithFile = async command => { installed = command[3]; return { code: 0, stdout: '', stderr: '' }; };
+  const failing = code => Object.assign(new Error(code), { code });
+  let calls = 0;
+  const flaky = new TerminalWslFence({ distro, environments: environments(), tempDir: dir, retryDelayMs: 1,
+    downloadClaude: async ({ destination }) => { calls++; if (calls < 3) throw failing('CLAUDE_CODE_DOWNLOAD_FAILED'); await writeFile(destination, 'ok'); return { version: '2.1.400' }; } });
+  assert.equal((await flaky.installClaude({ profileId: 'p', proxyUrl: 'http://127.0.0.1:1' })).version, '2.1.400');
+  assert.equal(calls, 3);
+
+  installed = null; calls = 0;
+  const down = new TerminalWslFence({ distro, environments: environments(), tempDir: dir, retryDelayMs: 1,
+    downloadClaude: async () => { calls++; throw failing('CLAUDE_CODE_DOWNLOAD_FAILED'); } });
+  await assert.rejects(down.installClaude({ profileId: 'p', proxyUrl: 'http://127.0.0.1:1' }), { code: 'CLAUDE_CODE_DOWNLOAD_FAILED' });
+  assert.equal(calls, 3);
+
+  calls = 0;
+  const tampered = new TerminalWslFence({ distro, environments: environments(), tempDir: dir, retryDelayMs: 1,
+    downloadClaude: async () => { calls++; throw failing('CLAUDE_CODE_DOWNLOAD_INTEGRITY_FAILED'); } });
+  await assert.rejects(tampered.installClaude({ profileId: 'p', proxyUrl: 'http://127.0.0.1:1' }), { code: 'CLAUDE_CODE_DOWNLOAD_INTEGRITY_FAILED' });
+  assert.equal(calls, 1);
+  assert.deepEqual(await (await import('node:fs/promises')).readdir(dir), []);
+});
+
 test('deleting an environment purges its Linux data, and only that environment\'s', async () => {
   const distro = fakeDistro({ installed: true });
   const fence = new TerminalWslFence({ distro, environments: environments() });

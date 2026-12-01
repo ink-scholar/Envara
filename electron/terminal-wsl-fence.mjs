@@ -39,10 +39,11 @@ export function claudePrivacy(privacy) {
 }
 
 export class TerminalWslFence {
-  constructor({ distro, environments, downloadClaude = downloadClaudeNative, tempDir = os.tmpdir() }) {
+  constructor({ distro, environments, downloadClaude = downloadClaudeNative, tempDir = os.tmpdir(), downloadAttempts = 3, retryDelayMs = 2000 }) {
     if (!distro || !environments) throw new TypeError('TerminalWslFence needs a distro and an environment manager.');
     this.distro = distro; this.environments = environments;
     this.downloadClaude = downloadClaude; this.tempDir = tempDir;
+    this.downloadAttempts = downloadAttempts; this.retryDelayMs = retryDelayMs;
     this.kind = 'wsl';
   }
 
@@ -134,7 +135,18 @@ export class TerminalWslFence {
     await mkdir(this.tempDir, { recursive: true });
     const staged = path.join(this.tempDir, `envara-claude-${randomUUID()}`);
     try {
-      const { version } = await this.downloadClaude({ destination: staged, proxyUrl, signal, onProgress, platform: 'linux', arch: 'x64' });
+      // Proxies often drop a TLS handshake. Only that generic network failure
+      // is retried, each time from a fresh file; integrity, route and
+      // cancellation errors stop at once.
+      let version;
+      for (let attempt = 1; ; attempt++) {
+        try { ({ version } = await this.downloadClaude({ destination: staged, proxyUrl, signal, onProgress, platform: 'linux', arch: 'x64' })); break; }
+        catch (error) {
+          if (error?.code !== 'CLAUDE_CODE_DOWNLOAD_FAILED' || attempt >= this.downloadAttempts || signal?.aborted) throw error;
+          await rm(staged, { force: true });
+          await new Promise(resolve => setTimeout(resolve, this.retryDelayMs * attempt));
+        }
+      }
       if (signal?.aborted) throw codeError('终端启动已取消。', 'TERMINAL_START_CANCELLED');
       onProgress?.({ phase: 'installing', version });
       const result = await this.distro.runWithFile([ENVCTL, 'install-claude', wslEnvironmentName(profileId), version], staged, { timeoutMs: 300000 });

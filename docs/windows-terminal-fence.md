@@ -268,7 +268,15 @@ yyb 上的验证（`wsl --import EnvaraRootfsTest`，内核 6.18）：
 - 验收脚本增加了经 `status()`/`setup()` 的真实导入流程和 purge 检查，在 yyb 上 21 项全部通过（rootfs sha256 `6177a96d…`，envctl 2）。
 - 安装包界面验收（第 6 轮，`docs/windows-test-plan.md` §4）：安装版里经界面导入、开终端、移除都按预期工作，详见测试计划。
 - 升级（同日稍后）：重装新版 Envara 只替换安装目录，已导入的发行版不变。现在比较发行版里 Envara 自己的 5 个文件（envctl、agent、Mihomo、`wsl.conf`、profile 片段）和清单里的 sha256：任何一个不同就算需要更新。需要更新时终端拒绝启动（不会退回不受控的 shell），新建终端窗口显示「Linux 隔离环境需要更新」，确认后才更新。更新不依赖发行版里的旧 envctl：脚本由 Windows 侧经 `--exec /bin/sh -c` 传入，安装包里的 rootfs 经 stdin 送进去，只解出这 5 个文件和许可证到临时目录，全部按清单核对后才逐个改名替换，然后 `wsl --terminate` 让 `wsl.conf` 生效，再核对一遍。家目录、账户和 Debian 软件包都不动，Debian 的安全更新另行考虑。验收：把发行版改成旧组件（envctl 退回版本 1、去掉 purge、改掉 profile），状态显示需要更新、终端被拒绝；更新用时 4.4 s，之后家目录里的文件和 uid 都在，purge 恢复可用；验收脚本共 25 项通过。安装版里的「需要更新」界面只做了渲染测试。
-- 还没有：Claude Code 专用终端类型（目前在 WSL 普通终端里可以自己安装 Claude）；终端链接点击。
+- Claude Code 专用终端（2026-12-01）：Linux 隔离环境设置好且组件最新时，新建终端里可以选 Claude Code。
+  - 安装：第一次打开时经该环境自己的线路下载官方 linux-x64 版本（按发布清单核对 sha256，再确认是 x86-64 ELF，与官方安装脚本的信任方式一致；没有 Apple 签名可验），以环境自己的 uid 装进它的 Linux 家目录（envctl 3 的 `install-claude`，布局与官方安装器相同），以后复用。Windows 上不提供「复制本机程序」，服务端也拒绝。代理经常掐断 TLS 握手，所以只对一般网络失败重试，最多 3 次，每次重新开始；校验、线路、取消等错误立即停止。
+  - 会话：每个登录档案在环境里有自己的配置目录（`~/.envara/claude/<档案>`，700），按环境隐私模式设置 `DISABLE_TELEMETRY`、`DO_NOT_TRACK`、`DISABLE_ERROR_REPORTING`（严格模式再加 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`）并关闭自动更新；`claude` 走 Envara 的包装脚本（`/opt/envara/bin/claude`），固定用 claude.ai 账号登录。删除登录档案时，环境里的配置目录一并删除。
+  - 登录：不做链接点击。用户从终端复制登录链接，在该环境的境舱浏览器里打开，登录后把授权码粘回终端（手动回调已在实测三确认）。
+  - 安全：环境家目录归环境用户所有，root 若按路径写入可能被符号链接引到别处。所以安装、建档案目录、删档案目录都在私有挂载命名空间里，把家目录绑定到 `/home/env` 后以环境 uid 执行（`/var/lib/envara` 是 root 专用，环境 uid 本来也进不去）。实测：在档案目录里放一个指向 `/etc` 的链接，删除档案只删掉链接，`/etc` 不受影响。
+  - 实测中修好的问题：下载器检查暂存目录时用 POSIX 权限位，Windows 上 Node 报的是假权限位，导致全部拒绝，现改用 `file-trust.mjs`；暂存目录改到 Envara 数据目录（`%TEMP%` 可能是 8.3 短路径，过不了 realpath 检查）。
+  - 验收（`e2e-windows.mjs --claude`，yyb，rootfs `bc641213…`，envctl 3）：下载并安装 2.1.333 用时 125 s（含重试），再次安装 129 ms 复用；会话里 `claude` 是 Envara 包装脚本，档案配置目录 700，严格模式四个变量都为 1，`claude --version` 正常；交互运行 `claude` 进入首次运行界面；删除档案后目录消失；连同前面的隔离、更新和 purge 检查全部通过。
+  - 还没有：Claude 操作环境浏览器（MCP 经通道接到 Windows 侧的浏览器服务）；安装版里的 Claude 会话界面验收。
+- 还没有：终端链接点击（不做：用户复制链接到环境浏览器即可）。
 
 实测中发现并修正的问题：
 - `wsl.exe -- 命令` 会经 shell 重新解析参数（`$`、引号、分号都会变），`wsl.exe --exec` 原样传递（含空格、中文、空参数），所以 Envara 一律用 `--exec`。

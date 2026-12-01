@@ -51,8 +51,9 @@ async function terminal(cwd) {
 }
 
 try {
-  const before = await distro.status();
-  if (!before.installed) { const t = Date.now(); await distro.import(); console.log(`imported in ${((Date.now() - t) / 1000).toFixed(1)} s`); }
+  const before = await fence.status();
+  check('status is read-only and sees WSL and the bundled rootfs', before.wsl && before.bundled, JSON.stringify(before));
+  if (!before.installed) { const t = Date.now(); await fence.setup(); console.log(`set up in ${((Date.now() - t) / 1000).toFixed(1)} s`); }
   check('distro verified (envctl version matches the manifest)', await fence.available());
 
   const t0 = Date.now();
@@ -107,6 +108,12 @@ try {
   const left = await distro.run(['-d', distro.name, '-u', 'root', '--exec', '/bin/sh', '-c', 'ip netns list; pgrep -c -f "[s]leep 1000" || true; pgrep -c -f "[/]opt/envara/mihomo" || true; ls /run/envara']);
   const lines = left.stdout.toString().trim();
   check('nothing of the environment is left (namespace, background processes, Mihomo)', /^0\n0$/.test(lines), lines.replace(/\n/g, ' | '));
+
+  // Deleting the environment deletes its Linux home (sign-ins) and account.
+  const name = (await import(pathToFileURL(path.join(repo, 'electron/wsl-environment.mjs')).href)).wslEnvironmentName('e2e-profile');
+  const has = async () => (await distro.run(['-d', distro.name, '-u', 'root', '--exec', '/bin/sh', '-c', `ls -d /var/lib/envara/${name} 2>/dev/null; getent passwd env-${name}`])).stdout.toString().trim();
+  check('the environment keeps its home and account between terminals', (await has()).split('\n').length === 2);
+  check('purge deletes them', await fence.purge('e2e-profile') === true && await has() === '');
 } catch (error) {
   failures++; console.log('FAIL', error.code ?? '', error.message);
 } finally {

@@ -1,0 +1,140 @@
+// Setting up, removing and purging the Envara Linux environment (Windows),
+// without WSL: the distro is an in-process stand-in. The chooser block is
+// rendered with fixture state only.
+import { before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { TerminalWslFence } from '../electron/terminal-wsl-fence.mjs';
+import { wslEnvironmentName } from '../electron/wsl-environment.mjs';
+import { TERMINAL_METHODS, TerminalController } from '../electron/terminal-controller.mjs';
+import { verifyWslRootfs } from '../scripts/verify-wsl-rootfs.mjs';
+import { WSL_ROOTFS } from '../scripts/prepare-wsl-rootfs.mjs';
+import { translate } from '../src/i18n.mjs';
+
+/** A distro stand-in: records commands and keeps an installed flag. */
+function fakeDistro({ wsl = true, installed = false, bundled = true, purgeCode = 0 } = {}) {
+  const calls = [];
+  const distro = {
+    name: 'Envara', executable: 'wsl.exe', environment: {}, installed, calls,
+    bundled: async () => bundled,
+    status: async () => ({ wsl, installed: distro.installed }),
+    import: async () => { calls.push('import'); distro.installed = true; return { version: 2 }; },
+    verify: async () => { calls.push('verify'); return { version: 2 }; },
+    unregister: async () => { calls.push('unregister'); distro.installed = false; },
+    run: async args => { calls.push(args.slice(5).join(' ')); return { code: purgeCode, stdout: Buffer.from(''), stderr: Buffer.from(purgeCode ? 'boom' : '') }; },
+  };
+  return distro;
+}
+const environments = (running = []) => ({ running: () => running, close: async () => {} });
+
+test('status is read-only; setup imports only on request and only what is bundled', async () => {
+  const distro = fakeDistro();
+  const fence = new TerminalWslFence({ distro, environments: environments() });
+  assert.deepEqual(await fence.status(), { supported: true, bundled: true, wsl: true, installed: false, running: 0 });
+  assert.deepEqual(distro.calls, []);
+  assert.equal((await fence.setup()).installed, true);
+  assert.deepEqual(distro.calls, ['import']);
+  assert.equal(await fence.available(), true);
+  // Set up again: nothing is imported twice, the installed one is checked.
+  await fence.setup();
+  assert.deepEqual(distro.calls, ['import', 'verify']);
+
+  await assert.rejects(new TerminalWslFence({ distro: fakeDistro({ wsl: false }), environments: environments() }).setup(), { code: 'WSL_UNAVAILABLE' });
+  await assert.rejects(new TerminalWslFence({ distro: fakeDistro({ bundled: false }), environments: environments() }).setup(), { code: 'WSL_ROOTFS_MISSING' });
+});
+
+test('removal unregisters only when no environment runs, and the next terminal is unfenced again', async () => {
+  const distro = fakeDistro({ installed: true });
+  const busy = new TerminalWslFence({ distro, environments: environments([{ name: 'x', leases: 1 }]) });
+  await assert.rejects(busy.remove(), { code: 'TERMINAL_RUNNING' });
+  assert.deepEqual(distro.calls, []);
+  const fence = new TerminalWslFence({ distro, environments: environments() });
+  assert.equal(await fence.available(), true);
+  assert.equal((await fence.remove()).installed, false);
+  assert.deepEqual(distro.calls, ['verify', 'unregister']);
+  assert.equal(await fence.available(), false);
+});
+
+test('deleting an environment purges its Linux data, and only that environment\'s', async () => {
+  const distro = fakeDistro({ installed: true });
+  const fence = new TerminalWslFence({ distro, environments: environments() });
+  assert.equal(await fence.purge('profile_a'), true);
+  assert.deepEqual(distro.calls, [`/opt/envara/envctl purge ${wslEnvironmentName('profile_a')}`]);
+  assert.equal(await new TerminalWslFence({ distro: fakeDistro(), environments: environments() }).purge('profile_a'), false);
+  await assert.rejects(new TerminalWslFence({ distro: fakeDistro({ installed: true, purgeCode: 75 }), environments: environments() }).purge('p'), { code: 'TERMINAL_RUNNING' });
+  await assert.rejects(new TerminalWslFence({ distro: fakeDistro({ installed: true, purgeCode: 1 }), environments: environments() }).purge('p'), { code: 'WSL_PURGE_FAILED' });
+});
+
+test('the controller exposes the three methods without arguments', async () => {
+  for (const method of ['linuxEnvironmentStatus', 'setupLinuxEnvironment', 'removeLinuxEnvironment']) assert.ok(TERMINAL_METHODS.has(method), method);
+  const seen = [];
+  const terminal = { linuxEnvironmentStatus: async () => { seen.push('status'); return { supported: false }; },
+    setupLinuxEnvironment: async () => { seen.push('setup'); return { installed: true }; }, removeLinuxEnvironment: async () => { seen.push('remove'); return { installed: false }; } };
+  const controller = new TerminalController({ terminal, service: {}, pickDirectory: async () => ({ canceled: true }), attachments: {} });
+  assert.deepEqual(await controller.dispatch('linuxEnvironmentStatus', {}), { supported: false });
+  assert.deepEqual(await controller.dispatch('setupLinuxEnvironment', {}), { installed: true });
+  assert.deepEqual(await controller.dispatch('removeLinuxEnvironment', {}), { installed: false });
+  await assert.rejects(controller.dispatch('setupLinuxEnvironment', { path: 'C:\\anything' }), { code: 'VALIDATION_ERROR' });
+  assert.deepEqual(seen, ['status', 'setup', 'remove']);
+});
+
+test('the packaging gate refuses a rootfs that does not match this checkout', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'envara-wsl-verify-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'native', 'wsl-rootfs'), { recursive: true });
+  await mkdir(path.join(root, 'build', 'wsl-rootfs'), { recursive: true });
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  await writeFile(path.join(root, 'native', 'wsl-rootfs', 'envctl'), 'VERSION=2\n');
+  await writeFile(path.join(root, 'native', 'wsl-rootfs', 'wsl.conf'), '[interop]\n');
+  await writeFile(path.join(root, 'build', 'wsl-rootfs', WSL_ROOTFS.fileName), 'rootfs');
+  const manifest = { schema: WSL_ROOTFS.schema, schemaVersion: WSL_ROOTFS.schemaVersion, rootfs: { sha256: sha('rootfs') },
+    debian: { snapshot: WSL_ROOTFS.snapshot, releaseSha256: WSL_ROOTFS.releaseSha256, extraPackages: [...WSL_ROOTFS.packages] },
+    envara: { envctl: { version: 2, sha256: sha('VERSION=2\n') }, wslConf: sha('[interop]\n') } };
+  const manifestPath = path.join(root, 'build', 'wsl-rootfs', WSL_ROOTFS.fileName.replace(/\.tar\.gz$/, '.json'));
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  assert.equal((await verifyWslRootfs({ rootDir: root })).envctlVersion, 2);
+  await writeFile(path.join(root, 'native', 'wsl-rootfs', 'envctl'), 'VERSION=3\n');
+  await assert.rejects(verifyWslRootfs({ rootDir: root }), /envctl \(rebuild/);
+  await writeFile(path.join(root, 'native', 'wsl-rootfs', 'envctl'), 'VERSION=2\n');
+  await writeFile(path.join(root, 'build', 'wsl-rootfs', WSL_ROOTFS.fileName), 'altered');
+  await assert.rejects(verifyWslRootfs({ rootDir: root }), /rootfs digest/);
+  await rm(manifestPath);
+  await assert.rejects(verifyWslRootfs({ rootDir: root }), /npm run wsl:rootfs/);
+});
+
+let TerminalLinuxEnvironment;
+before(async () => {
+  const result = await build({ entryPoints: [fileURLToPath(new URL('../src/terminal-linux-environment.jsx', import.meta.url))],
+    bundle: true, platform: 'node', format: 'cjs', external: ['react', 'react-dom'], write: false });
+  const module = { exports: {} };
+  new Function('require', 'module', 'exports', result.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
+  ({ TerminalLinuxEnvironment } = module.exports);
+});
+const render = (state, language = 'zh-CN', extra = {}) => renderToStaticMarkup(React.createElement(TerminalLinuxEnvironment,
+  { t: (key, values) => translate(key, language, values), state, pending: '', removable: true, onAction: () => {}, onRetry: () => {}, ...extra }));
+
+test('the chooser says plainly where the terminal will run, in every state', () => {
+  assert.match(render({ status: 'loading' }), /正在检查 Linux 隔离环境/);
+  const ready = { status: 'ready', supported: true, wsl: true, bundled: true };
+  assert.match(render({ ...ready, installed: true }), /在隔离的 Linux 环境中运行/);
+  assert.match(render({ ...ready, installed: true }), /移除…/);
+  assert.doesNotMatch(render({ ...ready, installed: true }, 'zh-CN', { removable: false }), /移除…/);
+  const missing = render({ ...ready, installed: false });
+  assert.match(missing, /此终端将直接在 Windows 上运行/);
+  assert.match(missing, /设置 Linux 隔离环境…/);
+  assert.match(render({ ...ready, wsl: false, installed: false }), /wsl --install/);
+  assert.match(render({ ...ready, bundled: false, installed: false }), /此版本没有附带 Linux 隔离环境/);
+  assert.match(render({ ...ready, installed: false, busy: 'setup' }), /正在导入 Linux 隔离环境/);
+  assert.match(render({ status: 'error', error: '无法读取 Linux 隔离环境的状态。' }), /重试/);
+  // Every state reads naturally in another language too.
+  assert.match(render({ ...ready, installed: false }, 'en'), /This terminal will run directly on Windows/);
+  assert.match(render({ ...ready, installed: true }, 'ja'), /分離された Linux 環境で実行します/);
+});

@@ -14,13 +14,16 @@
 #       One terminal: wait for NAME, mount WINDOWS_DIR (drvfs) inside NAME's
 #       mount namespace if given, and start a login shell there as NAME's uid
 #       with an environment Envara fully controls.
+#   envctl purge NAME
+#       Delete everything NAME keeps (home with its sign-ins, account, config);
+#       refused while NAME runs. Envara calls it when the environment is deleted.
 #
 # NAME is 16 lowercase hex digits (Envara derives it from the environment id).
 set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
-VERSION=1
+VERSION=2
 AGENT=/opt/envara/envara-wsl-agent
 MIHOMO=/opt/envara/mihomo
 FIRST_UID=2001   # WSLg owns uid 1000's runtime directory; environments never use it.
@@ -180,10 +183,20 @@ exec_shell() {
     /bin/sh -c 'cd "$1" && exec /bin/bash --login' - "$dir"
 }
 
+purge() {
+  setvars "$1"
+  if [ -f "$RUN/up" ] || [ -e "/run/netns/$NS" ]; then echo "envctl: environment is running" >&2; exit 75; fi
+  if id -u "$U" >/dev/null 2>&1; then pkill -KILL -U "$(id -u "$U")" 2>/dev/null || true; userdel "$U"; fi
+  getent group "$U" >/dev/null 2>&1 && groupdel "$U"
+  rm -rf "$DATA" "$CONF" "$RUN" "/etc/netns/$NS"
+  echo purged
+}
+
 [ "$(id -u)" = 0 ] || die "must run as root"
 case ${1-} in
   version) [ $# -eq 1 ] || die usage; echo "envctl $VERSION" ;;
   serve) [ $# -eq 2 ] || die usage; serve "$2" ;;
   exec) [ $# -eq 3 ] || [ $# -eq 4 ] || die usage; exec_shell "$2" "$3" "${4-}" ;;
-  *) die "usage: envctl version | serve NAME | exec NAME TZ [WINDOWS_DIR]" ;;
+  purge) [ $# -eq 2 ] || die usage; purge "$2" ;;
+  *) die "usage: envctl version | serve NAME | exec NAME TZ [WINDOWS_DIR] | purge NAME" ;;
 esac

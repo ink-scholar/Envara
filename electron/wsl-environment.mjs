@@ -10,7 +10,7 @@ import { createWslChannel } from './wsl-channel.mjs';
 import { createRouteConnector } from './wsl-route.mjs';
 import { ENVCTL } from './wsl-distro.mjs';
 
-const codeError = (message, code) => Object.assign(new Error(message), { code });
+const codeError = (message, code, detail = null) => Object.assign(new Error(message), { code, ...(detail ? { detail } : {}) });
 
 /** Stable 16-hex name for an Envara environment id inside the distro. */
 export function wslEnvironmentName(profileId) {
@@ -57,19 +57,19 @@ export class WslEnvironmentManager {
     let markReady, markFailed;
     env.ready = new Promise((resolve, reject) => { markReady = resolve; markFailed = reject; });
     env.ready.catch(() => {});
-    const timer = setTimeout(() => this.fail(env, codeError('Envara Linux 环境启动超时。', 'WSL_ENVIRONMENT_TIMEOUT')), this.readyTimeoutMs);
+    const timer = setTimeout(() => this.fail(env, codeError('Linux 隔离环境启动超时。', 'WSL_ENVIRONMENT_TIMEOUT')), this.readyTimeoutMs);
     env.fail = error => { clearTimeout(timer); markFailed(error); };
     env.channel = this.channelImpl({ role: 'host', input: child.stdout, output: child.stdin,
       services: { route: connect },
       onReady: () => { clearTimeout(timer); env.isReady = true; markReady(); },
-      onClose: error => { if (!env.stopping) this.fail(env, codeError(`Envara Linux 环境的线路已断开${error ? `（${error.message}）` : ''}。`, 'WSL_ENVIRONMENT_LOST')); } });
+      onClose: error => { if (!env.stopping) this.fail(env, codeError('Linux 隔离环境的线路已断开。', 'WSL_ENVIRONMENT_LOST', error?.message)); } });
     env.stopped = new Promise(resolve => child.on('close', code => {
       env.exited = true; env.exitCode = code;
       if (this.environments.get(name) === env) this.environments.delete(name);
-      if (!env.stopping) this.fail(env, codeError(`Envara Linux 环境已退出${env.stderr.trim() ? `：${env.stderr.trim().split('\n').pop()}` : ''}。`, 'WSL_ENVIRONMENT_LOST'));
+      if (!env.stopping) this.fail(env, codeError('Linux 隔离环境已退出。', 'WSL_ENVIRONMENT_LOST', env.stderr.trim().split('\n').pop() || null));
       resolve();
     }));
-    child.on('error', error => this.fail(env, codeError(`无法启动 Envara Linux 环境：${error.message}`, 'WSL_UNAVAILABLE')));
+    child.on('error', error => this.fail(env, codeError('无法启动 Linux 隔离环境。', 'WSL_UNAVAILABLE', error.message)));
     return env;
   }
 

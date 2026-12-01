@@ -11,6 +11,8 @@ const terminalSessionMethods = new Set(['duplicateTerminal', 'writeTerminal', 'r
 
 async function assertTerminalScope(source, request, terminal) {
   if (request.method === 'terminalSnapshot') request.args = { ...request.args, id: source.profileId };
+  // Removing the Linux environment deletes every environment's Linux data.
+  if (request.method === 'removeLinuxEnvironment') throw new Error('此窗口仅操作当前环境。');
   if (terminalProfileMethods.has(request.method) && request.args?.id !== source.profileId) throw new Error('此窗口仅操作当前环境。');
   if (terminalSessionMethods.has(request.method)) {
     const current = await terminal.snapshot({ id: source.profileId });

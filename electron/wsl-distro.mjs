@@ -5,12 +5,12 @@
 import { spawn as spawnProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { access, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const WSL_DISTRO_NAME = 'Envara';
 export const ENVCTL = '/opt/envara/envctl';
-const codeError = (message, code) => Object.assign(new Error(message), { code });
+const codeError = (message, code, detail = null) => Object.assign(new Error(message), { code, ...(detail ? { detail } : {}) });
 
 export function wslExecutable(environment = process.env) {
   return path.win32.join(environment.SystemRoot || environment.windir || 'C:\\Windows', 'System32', 'wsl.exe');
@@ -69,7 +69,7 @@ export class WslDistro {
       const out = [], err = [];
       const timer = setTimeout(() => { child.kill(); reject(codeError('WSL 没有及时响应。', 'WSL_TIMEOUT')); }, timeoutMs);
       child.stdout.on('data', d => out.push(d)); child.stderr.on('data', d => err.push(d));
-      child.on('error', error => { clearTimeout(timer); reject(codeError(`无法运行 WSL：${error.message}`, 'WSL_UNAVAILABLE')); });
+      child.on('error', error => { clearTimeout(timer); reject(codeError('无法运行 WSL。', 'WSL_UNAVAILABLE', error.message)); });
       child.on('close', code => { clearTimeout(timer); resolve({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }); });
       child.stdin.on('error', () => {});
       child.stdin.end(input ?? undefined);
@@ -90,10 +90,15 @@ export class WslDistro {
     return { wsl: true, installed: parseDistroList(decodeWslText(result.stdout)).some(name => name.toLowerCase() === this.name.toLowerCase()) };
   }
 
+  /** Whether this build carries the rootfs and its manifest. */
+  async bundled() {
+    try { await access(this.rootfsPath); await access(this.manifestPath); return true; } catch { return false; }
+  }
+
   async manifest() {
     const manifest = JSON.parse(await readFile(this.manifestPath, 'utf8'));
     if (manifest?.schema !== 'envara.wsl-rootfs' || manifest.schemaVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.rootfs?.sha256 ?? '')
-      || !Number.isSafeInteger(manifest.envara?.envctl?.version)) throw codeError('Envara Linux 环境的清单无效。', 'WSL_ROOTFS_INVALID');
+      || !Number.isSafeInteger(manifest.envara?.envctl?.version)) throw codeError('Linux 隔离环境的清单无效。', 'WSL_ROOTFS_INVALID');
     return manifest;
   }
 
@@ -106,10 +111,13 @@ export class WslDistro {
   /** Imports the bundled rootfs after checking it against its manifest. */
   async import() {
     const manifest = await this.manifest();
-    if (await fileSha256(this.rootfsPath) !== manifest.rootfs.sha256) throw codeError('Envara Linux 环境文件校验失败。', 'WSL_ROOTFS_INVALID');
+    if (await fileSha256(this.rootfsPath) !== manifest.rootfs.sha256) throw codeError('Linux 隔离环境文件校验失败。', 'WSL_ROOTFS_INVALID');
     await mkdir(this.installDir, { recursive: true });
     const result = await this.run(['--import', this.name, this.installDir, this.rootfsPath, '--version', '2'], { timeoutMs: 600000 });
-    if (result.code !== 0) throw codeError(`导入 Envara Linux 环境失败：${decodeWslText(result.stdout).trim() || decodeWslText(result.stderr).trim()}`.slice(0, 400), 'WSL_IMPORT_FAILED');
+    if (result.code !== 0) {
+      console.warn(`Envara Linux environment import failed: ${(decodeWslText(result.stdout).trim() || decodeWslText(result.stderr).trim()).slice(0, 600)}`);
+      throw codeError('导入 Linux 隔离环境失败。', 'WSL_IMPORT_FAILED');
+    }
     return this.verify(manifest);
   }
 
@@ -117,12 +125,12 @@ export class WslDistro {
   async verify(manifest = null) {
     manifest ??= await this.manifest();
     const version = await this.envctlVersion();
-    if (version !== manifest.envara.envctl.version) throw codeError('Envara Linux 环境版本与应用不一致。', 'WSL_DISTRO_OUTDATED');
+    if (version !== manifest.envara.envctl.version) throw codeError('Linux 隔离环境版本与应用不一致。', 'WSL_DISTRO_OUTDATED');
     return { version };
   }
 
   async unregister() {
     const result = await this.run(['--unregister', this.name], { timeoutMs: 120000 });
-    if (result.code !== 0) throw codeError('注销 Envara Linux 环境失败。', 'WSL_UNREGISTER_FAILED');
+    if (result.code !== 0) throw codeError('注销 Linux 隔离环境失败。', 'WSL_UNREGISTER_FAILED');
   }
 }

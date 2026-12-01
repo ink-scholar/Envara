@@ -9,6 +9,8 @@ const identifier = (value) => {
 
 export const TERMINAL_METHODS = new Set(['terminalSnapshot', 'renameSavedTerminal', 'removeSavedTerminal', 'reopenSavedTerminal', 'chooseWorkspaceDirectory', 'pickTerminalDirectory', 'openTerminal', 'duplicateTerminal', 'writeTerminal', 'resizeTerminal', 'closeTerminal', 'setTerminalLinkBrowser', 'listClaudeAccounts', 'createClaudeAccount', 'renameClaudeAccount', 'deleteClaudeAccount', 'claudeInstallationStatus', 'listTerminalSshConnections', 'prepareTerminalSshIdentity', 'prepareTerminalSshPassword', 'setTerminalSshPassword', 'forgetTerminalSshPassword', 'saveTerminalSshConnection', 'removeTerminalSshConnection']);
 for (const method of ['setSavedTerminalPinned', 'moveSavedTerminal', 'stageTerminalAttachments', 'commitTerminalAttachments', 'cancelTerminalAttachments']) TERMINAL_METHODS.add(method);
+const LINUX_ENVIRONMENT_METHODS = new Set(['linuxEnvironmentStatus', 'setupLinuxEnvironment', 'removeLinuxEnvironment']);
+for (const method of LINUX_ENVIRONMENT_METHODS) TERMINAL_METHODS.add(method);
 const PROFILE_CONFIGURATION = new Set(['updateProfile', 'deleteProfile']);
 const PROXY_CONFIGURATION = new Set(['saveProxy', 'deleteProxy']);
 const GROUP_CONFIGURATION = new Set(['saveGroup', 'deleteGroup', 'clearGroupProxy']);
@@ -247,6 +249,13 @@ export class TerminalController {
           ...(method === 'setSavedTerminalPinned' ? { pinned: args.pinned } : {}), ...(method === 'moveSavedTerminal' ? { direction: args.direction } : {}),
           ...(method === 'reopenSavedTerminal' ? { requestId: args.requestId } : {}) });
       }).finally(() => release?.());
+    }
+    // The Envara Linux environment takes no arguments. Setup and removal wait
+    // for queued launches, so none starts halfway through either.
+    if (LINUX_ENVIRONMENT_METHODS.has(method)) {
+      if (Object.keys(args).length) throw fail('终端参数格式无效。', 'VALIDATION_ERROR');
+      if (method === 'linuxEnvironmentStatus') return this.terminal.linuxEnvironmentStatus();
+      return this.serialize(() => this.terminal[method]());
     }
     if (method === 'terminalSnapshot') {
       if (args.id != null) await this.profile(args.id);

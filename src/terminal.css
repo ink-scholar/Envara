@@ -132,6 +132,8 @@
 .terminal-account-field > small { font-size: var(--font-size-xs, 12px); color: var(--text-muted); line-height: 1.5; }
 .terminal-account-error { display: flex; align-items: center; gap: var(--space-2, 8px); color: var(--danger); font-size: var(--font-size-xs, 12px); overflow-wrap: anywhere; }
 .terminal-account-manage { justify-self: end; }
+/* Windows: whether this terminal runs inside the isolated Linux environment. */
+.terminal-linux-environment-status { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .terminal-account-editor { display: grid; gap: 9px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-control, 8px); background: var(--bg-surface); font-size: var(--font-size-xs, 12px); }
 .terminal-account-editor p { margin: 0; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
 .terminal-account-editor strong { color: var(--text-secondary); font-weight: var(--weight-semibold, 600); overflow-wrap: anywhere; }

@@ -71,6 +71,9 @@ export function TerminalDock({ systemPlatform = null, profiles = [], visible = t
   const [claudeInstallation, setClaudeInstallation] = useState({ profileId: null, status: 'idle', installed: false });
   const [accountsReload, setAccountsReload] = useState(0);
   const [installationReload, setInstallationReload] = useState(0);
+  /* Windows: the Envara Linux environment, read when the chooser opens. */
+  const [linuxEnvironment, setLinuxEnvironment] = useState({ status: 'idle' });
+  const [linuxReload, setLinuxReload] = useState(0);
   const [accountEditor, setAccountEditor] = useState(null);
   const accountMutationRef = useRef(false), accountsProfileRef = useRef(null);
   const [cancellingSessionId, setCancellingSessionId] = useState(null);
@@ -256,6 +259,28 @@ export function TerminalDock({ systemPlatform = null, profiles = [], visible = t
     });
     return () => { cancelled = true; };
   }, [accountProfileId, desktopAvailable, installationReload, newSession?.manageAccount]);
+  const linuxChooser = systemPlatform === 'win32' && desktopAvailable && !!newSession && !newSession.manageAccount;
+  useEffect(() => {
+    if (!linuxChooser) return;
+    let cancelled = false;
+    setLinuxEnvironment(value => value.status === 'ready' ? value : { status: 'loading' });
+    api.call('linuxEnvironmentStatus', {}).then(result => {
+      if (cancelled || !mountedRef.current) return;
+      setLinuxEnvironment(result?.supported === false ? { status: 'idle' } : { status: result?.error ? 'error' : 'ready', ...result });
+    }).catch(error => {
+      if (!cancelled && mountedRef.current) setLinuxEnvironment({ status: 'error', error: error.message || '无法读取 Linux 隔离环境的状态。' });
+    });
+    return () => { cancelled = true; };
+  }, [linuxChooser, linuxReload]);
+  const changeLinuxEnvironment = async action => {
+    setLinuxEnvironment(value => ({ ...value, busy: action, actionError: '' }));
+    try {
+      const result = await api.call(action === 'setup' ? 'setupLinuxEnvironment' : 'removeLinuxEnvironment', {});
+      if (mountedRef.current) setLinuxEnvironment({ status: 'ready', ...result });
+    } catch (error) {
+      if (mountedRef.current) setLinuxEnvironment(value => ({ ...value, busy: null, actionError: error.message || (action === 'setup' ? '导入 Linux 隔离环境失败。' : '移除 Linux 隔离环境失败。') }));
+    }
+  };
   const openNewSessionChooser = () => {
     const current = profiles.find(profile => profile.id === activeProfileId) ?? profiles[0];
     const network = networks.find(item => item.profiles.some(profile => profile.id === current?.id)) ?? networks[0];
@@ -669,7 +694,9 @@ export function TerminalDock({ systemPlatform = null, profiles = [], visible = t
         accountEditor={accountEditor} setAccountEditor={setAccountEditor} pending={pending} cancellingSessionId={cancellingSessionId}
         setAccountsReload={setAccountsReload} setInstallationReload={setInstallationReload} createChosenAccount={createChosenAccount}
         mutateAccount={mutateAccount} chooseNewSessionDirectory={chooseNewSessionDirectory} confirmNewSession={confirmNewSession}
-        closeSession={closeSession} onFocusAccountSession={focusAccountSession} />}
+        closeSession={closeSession} onFocusAccountSession={focusAccountSession}
+        linuxEnvironment={linuxChooser ? linuxEnvironment : null} linuxRemovable={!standalone}
+        onLinuxEnvironment={changeLinuxEnvironment} onLinuxRetry={() => setLinuxReload(value => value + 1)} />}
       <footer className={`terminal-footer ${dockError ? 'has-error' : ''}`}><div className="terminal-footer-messages" role={dockError ? 'status' : undefined}><span className="terminal-network-description" title={dockError ? t(dockError) : networkDescription}>{dockError ? t(dockError) : <><GlobeHemisphereWest size={12} /><span>{shownNetwork?.routeName || (shownNetwork?.mode === 'direct' ? t('本机网络') : shownNetwork?.mode && shownNetwork.mode !== 'unknown' ? String(shownNetwork.mode).toUpperCase() : t('启动后读取环境网络设置。'))}</span></>}</span>{!dockError && <TerminalKeychainNotice session={selectedSession} t={t} />}{dockError && dockCleanupError && <span className="terminal-cleanup-error" title={t(dockCleanupError)}>{t('清理错误')} · {t(dockCleanupError)}</span>}</div>{dockError && dockErrorCode && <code className="terminal-error-code" title={[dockErrorCode, dockKeychainDiagnostic].filter(Boolean).join(' · ')}>{dockErrorCode}{dockKeychainDiagnostic && <span className="terminal-keychain-diagnostic">{dockKeychainDiagnostic}</span>}</code>}{standalone && <span className="terminal-view-notice">{t('关闭窗口后，会话继续运行。')}</span>}{selectedSession && <span className="terminal-session-state">{t(statusLabels[selectedSession.status] || selectedSession.status)}{selectedSession.exitCode != null && t(' · 退出码 {code}', { code: selectedSession.exitCode })}</span>}</footer>
     </div>
   </section>;

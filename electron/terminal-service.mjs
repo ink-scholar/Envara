@@ -695,7 +695,9 @@ export class TerminalService {
   /** The WSL environment lost its route or ended: its terminals have no network left. */
   markWslFailure(session, error) {
     if (session.finished) return;
-    const failure = { code: 'TERMINAL_WSL_ENVIRONMENT_LOST', message: `Envara Linux 环境已停止，终端已关闭。${error?.message ? `（${error.message}）` : ''}`.slice(0, 300) };
+    // A fixed, translatable message; what went wrong goes to the log.
+    if (error) console.warn(`Envara Linux environment lost (${error.code ?? 'unknown'}): ${error.message}${error.detail ? ` -- ${error.detail}` : ''}`);
+    const failure = { code: 'TERMINAL_WSL_ENVIRONMENT_LOST', message: 'Linux 隔离环境已停止，终端已关闭。' };
     session.networkFailure ??= failure;
     session.error ??= failure.message;
     session.errorCode ??= failure.code;
@@ -1364,6 +1366,28 @@ export class TerminalService {
     const finished = [...this.sessions.values()].filter(session => session.finished);
     while (finished.length > 32) this.sessions.delete(finished.shift().sessionId);
   }
+  /* The Envara Linux environment (Windows). Status is read-only; setup and
+   * removal are explicit user actions and never run while its terminals do. */
+  wslFence() { return this.networkFence?.kind === 'wsl' ? this.networkFence : null; }
+  wslSessionsOpen() { return [...this.sessions.values()].some(session => !session.finished && session.wslRelease); }
+  async linuxEnvironmentStatus() {
+    const fence = this.wslFence();
+    if (!fence) return { supported: false };
+    try { return await fence.status(); }
+    catch (error) { return { supported: true, error: error.message, errorCode: error.code ?? 'WSL_UNAVAILABLE' }; }
+  }
+  async setupLinuxEnvironment() {
+    const fence = this.wslFence();
+    if (!fence) throw codeError('此系统不使用 Linux 隔离环境。', 'WSL_UNSUPPORTED');
+    if (this.closed) throw codeError('应用正在退出。', 'APP_CLOSING');
+    return fence.setup();
+  }
+  async removeLinuxEnvironment() {
+    const fence = this.wslFence();
+    if (!fence) throw codeError('此系统不使用 Linux 隔离环境。', 'WSL_UNSUPPORTED');
+    if (this.wslSessionsOpen()) throw codeError('请先关闭所有在 Linux 隔离环境中运行的终端。', 'TERMINAL_RUNNING');
+    return fence.remove();
+  }
   async removeProfile({ id }) {
     return this.serialized(id, async () => {
       if (this.closed) throw codeError('应用正在退出。', 'APP_CLOSING');
@@ -1383,9 +1407,12 @@ export class TerminalService {
       await this.claudeAccounts.removeProfile(id);
       await this.savedTerminals.removeProfile(id);
       await this.sshManager?.removeProfile?.({ id });
+      // Its Linux home holds its sign-ins: deleting the environment deletes it.
+      let linuxDataError = null;
+      try { await this.wslFence()?.purge(id); } catch (error) { linuxDataError = error.message; }
       this.contexts.delete(id);
       for (const session of this.sessions.values()) if (session.profileId === id) this.sessions.delete(session.sessionId);
-      return { profileId: id, removed: true, configRemoved: !preserve, ...(preserve ? { reason: 'SELECTED_DIRECTORY_PRESERVED' } : {}) };
+      return { profileId: id, removed: true, configRemoved: !preserve, ...(preserve ? { reason: 'SELECTED_DIRECTORY_PRESERVED' } : {}), ...(linuxDataError ? { linuxDataError } : {}) };
     });
   }
   async shutdown() {

@@ -7,13 +7,15 @@ import { NEW_CLAUDE_ACCOUNT, claudeAccountLabel, claudeSessionForRequest, claude
 import { terminalDirectoryChoice } from './terminal-directory-choice.mjs';
 import { terminalSessionName, terminalsForAccount } from './terminal-account-context.mjs';
 import { liveSessions, statusLabels } from './terminal-session-status.mjs';
+import { TerminalLinuxEnvironment } from './terminal-linux-environment.jsx';
 
 // Render the dock-owned launch/account draft. Requests and stale-selection
 // guards stay in the dock so opening or closing this form cannot reset them.
 export function TerminalSessionChooser({ t, systemPlatform = null, newSession, setNewSession, networks, activeProfileId, host,
   directoryFor, defaultBrowser, terminalProfiles, claudeAccounts, claudeInstallation, accountEditor, setAccountEditor,
   pending, cancellingSessionId, setAccountsReload, setInstallationReload, createChosenAccount, mutateAccount,
-  chooseNewSessionDirectory, confirmNewSession, closeSession, onFocusAccountSession }) {
+  chooseNewSessionDirectory, confirmNewSession, closeSession, onFocusAccountSession,
+  linuxEnvironment = null, linuxRemovable = false, onLinuxEnvironment = null, onLinuxRetry = null }) {
   const claude = newSession.kind === CLAUDE_SESSION;
   // Claude Code sessions are macOS-only; an unknown platform (preview) keeps the choice.
   const claudeSupported = !systemPlatform || systemPlatform === 'darwin';
@@ -90,6 +92,8 @@ export function TerminalSessionChooser({ t, systemPlatform = null, newSession, s
       <div><dt>{t('官方隐私设置')}</dt><dd>{t({ off: '停用', standard: '标准', strict: '严格' }[privacyMode] ?? '标准')}<small>{t({ off: '不额外关闭遥测与错误上报。', standard: '关闭遥测与错误上报。', strict: '同时关闭非必要网络请求。' }[privacyMode] ?? '关闭遥测与错误上报。')}</small>{privacyMode !== 'off' && <small className="terminal-claude-privacy-note">{t('关闭遥测可能影响 Remote Control 等功能。')}</small>}</dd></div>
     </dl><p>{t('内置浏览器工具绑定所选浏览器；支持此境舱的自定义 MCP。会话内关闭自动更新。')}</p></details>}
     </>}
+    {!manageOnly && !claude && systemPlatform === 'win32' && linuxEnvironment && network && network.id !== 'direct'
+      && <TerminalLinuxEnvironment t={t} state={linuxEnvironment} pending={pending} removable={linuxRemovable} onAction={onLinuxEnvironment} onRetry={onLinuxRetry} />}
     {newSession.error && <div className="terminal-new-session-error">{t(newSession.error)}{newSession.keychainDiagnostic && <code className="terminal-keychain-diagnostic">{newSession.keychainDiagnostic}</code>}</div>}
     {opening && <div className="terminal-install-progress" role="status"><div><ArrowsClockwise className="spin" size={14} /><span>{t(installation?.label || '准备中…')}</span>{installation?.percent != null && <strong>{installation.percent}%</strong>}</div>{installation?.percent != null && <progress max="100" value={installation.percent} />}</div>}
     {!manageOnly && <div className="terminal-new-session-actions"><button className="terminal-text-button" disabled={!!pending && (!startingSession || !!cancellingSessionId)} onClick={cancelCreation}>{t(cancellingSessionId ? '关闭中…' : opening && claude ? '取消安装' : '取消')}</button><button className="terminal-text-button terminal-start-button" aria-busy={!!pending || undefined} disabled={!!pending || !!editingAccount || !host || !directory.ready || (claude && (!validClaudeAccountChoice(claudeAccounts, host.id, newSession) || !validClaudeInstallationChoice(claudeInstallation, host.id, newSession.installSource)))} onClick={() => void confirmNewSession()}>{t(pending.startsWith('account:') ? '正在创建档案…' : opening ? '启动中…' : newSession.error ? '重试' : '打开终端')}</button></div>}

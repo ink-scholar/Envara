@@ -7,6 +7,8 @@ npm run wsl:rootfs                                   # needs Docker, Go 1.25.0, 
 node scripts/prepare-wsl-rootfs.mjs --agent <linux-amd64 envara-wsl-agent>   # without Go
 ```
 
+`npm run dist:win` packs `build/wsl-rootfs` into the Windows installer after `npm run wsl:verify` has checked it against its manifest and this checkout's `envctl` and `wsl.conf`; build it on a machine with Docker and copy it to the Windows build machine.
+
 Output in `build/wsl-rootfs/`: `envara-wsl-rootfs-amd64.tar.gz` and `envara-wsl-rootfs-amd64.json` (manifest: every Debian package with its source package and version, the snapshot and Release digest, and the digests of the Envara files).
 
 ## Contents
@@ -39,6 +41,7 @@ Envara always calls it through `wsl.exe --exec`, which passes every argument unc
   - a network namespace whose only exit is Mihomo's TUN, sending TCP as HTTP CONNECT to a relay on `127.0.0.1:1080`, then over the route socket and the channel to Envara on Windows, where `electron/wsl-route.mjs` adds the route's credentials (they never enter the distro). UDP is rejected and DNS answers are fake-ip;
   - two mount namespaces kept by holder processes. The **admin** one (root only) still reaches WSL's init through `/run/WSL`, which the drvfs mount helper needs, so Windows folders are mounted there under a shared `/work`. The **user** one, which terminals join, is a copy without 9p mounts, `/run/WSL`, `/usr/lib/wsl` or anything under `/mnt` (WSLg and the `/mnt/wsl` share used by every distro); its `/work` is a slave of the admin one. Both have private `/home/env`, `/tmp`, `/dev/shm`, `/proc` with `hidepid`, and cover the other environments' state, the route sockets, configs and namespace names.
   When the agent ends (Envara closes the pipe, crashes or kills wsl.exe) everything of NAME is killed by uid and removed.
+- `envctl purge NAME`: deletes NAME's home (with its sign-ins), account and config; refused while NAME runs. Envara calls it when the environment is deleted.
 - `envctl exec NAME TZ [WINDOWS_DIR]`: one terminal. Mounts the folder (drvfs `uid=…,gid=…,umask=022`, without `metadata`) once per environment and starts `bash --login` there as the environment's uid, with `env -i`, `setpriv --no-new-privs` and no capabilities.
 
 drvfs limits: without `metadata`, `chmod` does not persist and files show as 0755; git notices and sets `core.fileMode=false` for repositories it creates. Linux owners that another WSL distro already stored in a folder (its own `metadata` mount) are honoured by drvfs in any case, so such files are read-only inside Envara environments. With `metadata` it would be worse: files one environment creates would be read-only for every other environment.

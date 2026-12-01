@@ -803,3 +803,24 @@ test('Windows: a WSL environment that cannot start never falls back to an unfenc
   await assert.rejects(f.service.create({ id: 'profile_a' }), { code: 'WSL_ENVIRONMENT_TIMEOUT' });
   assert.equal(launches.length, 0);
 });
+
+test('Windows: the Linux environment cannot be removed while one of its terminals is open; deleting an environment purges its Linux data', async t => {
+  const launches = [], fence = wslFence(), purged = [];
+  Object.assign(fence, { status: async () => ({ supported: true, wsl: true, installed: true, bundled: true, running: 1 }),
+    remove: async () => ({ installed: false }), purge: async id => { purged.push(id); return true; } });
+  const f = await fixture(t, { networkFence: fence, resolveContext: managedContext, ptyFactory: recordingPty(launches) });
+  assert.equal((await f.service.linuxEnvironmentStatus()).installed, true);
+  await f.service.setDirectory({ id: 'profile_a', path: f.cwd });
+  const session = await f.service.create({ id: 'profile_a' });
+  await assert.rejects(f.service.removeLinuxEnvironment(), { code: 'TERMINAL_RUNNING' });
+  await f.service.close({ sessionId: session.sessionId });
+  assert.deepEqual(await f.service.removeLinuxEnvironment(), { installed: false });
+  await f.service.removeProfile({ id: 'profile_a' });
+  assert.deepEqual(purged, ['profile_a']);
+});
+
+test('macOS and Windows without WSL report no Linux environment and refuse to set one up', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(await f.service.linuxEnvironmentStatus(), { supported: false });
+  await assert.rejects(f.service.setupLinuxEnvironment(), { code: 'WSL_UNSUPPORTED' });
+});

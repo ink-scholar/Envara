@@ -67,10 +67,16 @@ export function claudeSessionForRequest(profiles, profileId, requestId) {
 }
 
 export function claudeInstallPresentation(installation) {
-  const label = { metadata: '准备安装 Claude…', downloading: '下载 Claude…', verifying: '验证安装包…', installing: '安装 Claude…' }[installation?.phase];
+  const label = {
+    metadata: '准备安装 Claude…', downloading: '下载 Claude…',
+    retrying: '{seconds} 秒后进行第 {attempt} 次尝试',
+    verifying: '验证安装包…', installing: '安装 Claude…',
+  }[installation?.phase];
   if (!label) return null;
   const received = Number(installation.receivedBytes), total = Number(installation.totalBytes);
-  const percent = installation.phase === 'downloading' && Number.isFinite(received) && received >= 0 && Number.isFinite(total) && total > 0
+  const retrying = installation.phase === 'retrying';
+  const percent = (installation.phase === 'downloading' || retrying) && Number.isFinite(received) && received >= 0 && Number.isFinite(total) && total > 0
     ? Math.max(0, Math.min(100, Math.floor(received / total * 100))) : null;
+  if (retrying) return { label, percent, vars: { seconds: installation.retryAfterSeconds, attempt: installation.attempt } };
   return { label, percent };
 }

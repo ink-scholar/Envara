@@ -237,6 +237,7 @@
   "取消安装": "Cancelar instalación",
   "准备安装 Claude…": "Preparando la instalación de Claude…",
   "下载 Claude…": "Descargando Claude…",
+  "{seconds} 秒后进行第 {attempt} 次尝试": "Intento {attempt} en {seconds} s",
   "验证安装包…": "Verificando el paquete…",
   "安装 Claude…": "Instalando Claude…",
   "首次自动安装，更新只影响此境舱。": "Se instala automáticamente al usarlo por primera vez. Las actualizaciones solo afectan a este entorno.",

@@ -7,6 +7,7 @@ import { NEW_CLAUDE_ACCOUNT, claudeAccountLabel, claudeSessionForRequest, claude
 import { terminalDirectoryChoice } from './terminal-directory-choice.mjs';
 import { terminalSessionName, terminalsForAccount } from './terminal-account-context.mjs';
 import { liveSessions, statusLabels } from './terminal-session-status.mjs';
+import { bytes } from './workspace-display.mjs';
 
 // Render the dock-owned launch/account draft. Requests and stale-selection
 // guards stay in the dock so opening or closing this form cannot reset them.
@@ -88,7 +89,13 @@ export function TerminalSessionChooser({ t, newSession, setNewSession, networks,
     </dl><p>{t('内置浏览器工具绑定所选浏览器；支持此境舱的自定义 MCP。会话内关闭自动更新。')}</p></details>}
     </>}
     {newSession.error && <div className="terminal-new-session-error">{t(newSession.error)}{newSession.keychainDiagnostic && <code className="terminal-keychain-diagnostic">{newSession.keychainDiagnostic}</code>}</div>}
-    {opening && <div className="terminal-install-progress" role="status"><div><ArrowsClockwise className="spin" size={14} /><span>{t(installation?.label || '准备中…')}</span>{installation?.percent != null && <strong>{installation.percent}%</strong>}</div>{installation?.percent != null && <progress max="100" value={installation.percent} />}</div>}
+    {opening && <div className="terminal-install-progress">
+      <div>
+        <span role="status"><ArrowsClockwise className="spin" size={14} />{t(installation?.label || '准备中…', installation?.vars)}</span>
+        {installation?.percent != null && <strong>{bytes(startingSession.claudeInstall.receivedBytes)} · {installation.percent}%</strong>}
+      </div>
+      {installation?.percent != null && <progress max="100" value={installation.percent} aria-label={t('下载 Claude…')} />}
+    </div>}
     {!manageOnly && <div className="terminal-new-session-actions"><button className="terminal-text-button" disabled={!!pending && (!startingSession || !!cancellingSessionId)} onClick={cancelCreation}>{t(cancellingSessionId ? '关闭中…' : opening && claude ? '取消安装' : '取消')}</button><button className="terminal-text-button terminal-start-button" aria-busy={!!pending || undefined} disabled={!!pending || !!editingAccount || !host || !directory.ready || (claude && (!validClaudeAccountChoice(claudeAccounts, host.id, newSession) || !validClaudeInstallationChoice(claudeInstallation, host.id, newSession.installSource)))} onClick={() => void confirmNewSession()}>{t(pending.startsWith('account:') ? '正在创建档案…' : opening ? '启动中…' : newSession.error ? '重试' : '打开终端')}</button></div>}
   </div>;
 }

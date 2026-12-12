@@ -50,7 +50,7 @@ window.compactEmit = (sessionId, type, data) => {
   if (type === 'data') session.replay += data;
   const event = { type, sessionId, profileId: session.profileId, sequence: session.sequence,
     ...(session.requestId ? { requestId: session.requestId } : {}),
-    ...(type === 'data' ? { data } : { status: session.status }) };
+    ...(type === 'data' ? { data } : { status: session.status, claudeInstall: session.claudeInstall }) };
   listeners.forEach(listener => listener(clone(event)));
 };
 window.compactUpload = async (args, files) => {
@@ -68,7 +68,7 @@ window.compactApi = async (method, args = {}) => {
     routeOptions: [{ route: { kind: 'host' }, label: '本机网络', available: true }], defaultRoute: { kind: 'host' } };
   if (method === 'terminalSnapshot') return clone({ profiles: state.snapshot.profiles.filter(profile => !args.id || profile.profileId === args.id) });
   if (method === 'listClaudeAccounts') return clone({ accounts: state.accountsByProfile?.[args.id] ?? [] });
-  if (method === 'claudeInstallationStatus') return { installed: true };
+  if (method === 'claudeInstallationStatus') return { installed: state.claudeInstalled ?? true };
   if (method === 'cancelTerminalAttachments' || method === 'commitTerminalAttachments') return {};
   if (method === 'resizeTerminal' || method === 'writeTerminal') return {};
   if (method === 'openTerminal' && state.deferOpen) {
@@ -690,6 +690,38 @@ function accountAssociationFixture(options = {}) {
       { profileId: otherId, cwd: '/synthetic/other-project', savedTerminals: [], sessions: [foreign] },
     ] }, ...options };
 }
+
+test('a stalled Claude installation keeps byte progress, resumes and remains cancellable in the chooser', { skip: noDisplay }, async () => {
+  await setSize(1120, 720);
+  await mount(accountAssociationFixture({ claudeInstalled: false, deferOpen: true }));
+  await page.getByRole('button', { name: '新建会话', exact: true }).click();
+  await page.locator('.terminal-session-kind').getByRole('button', { name: 'Claude Code', exact: true }).click();
+  await page.locator('.terminal-start-button').click();
+  await page.waitForFunction(() => !!window.compactPendingOpen);
+  const update = async progress => {
+    await page.evaluate(value => {
+      const { sessionId } = window.compactPendingOpen;
+      const session = window.compactFixture.snapshot.profiles.flatMap(profile => profile.sessions).find(item => item.sessionId === sessionId);
+      session.claudeInstall = value;
+      window.compactEmit(sessionId, 'status');
+    }, progress);
+    await frames();
+  };
+  const progress = page.locator('.terminal-install-progress');
+  const offset = { receivedBytes: 17 * 1024 ** 2, totalBytes: 100 * 1024 ** 2 };
+  await update({ phase: 'retrying', retryAfterSeconds: 30, attempt: 7, ...offset });
+  await progress.getByText('30 秒后进行第 7 次尝试').waitFor();
+  assert.equal(await progress.locator('strong').innerText(), '17.0 MB · 17%');
+  assert.equal(await progress.locator('progress').getAttribute('value'), '17');
+  await update({ phase: 'downloading', ...offset });
+  await progress.getByText('下载 Claude…').waitFor();
+  assert.equal(await progress.locator('progress').getAttribute('value'), '17');
+  await update({ phase: 'retrying', retryAfterSeconds: 30, attempt: 8, ...offset });
+  await progress.getByText('30 秒后进行第 8 次尝试').waitFor();
+  await page.locator('.terminal-new-session-actions').getByRole('button', { name: '取消安装' }).click();
+  const sessionId = await page.evaluate(() => window.compactPendingOpen.sessionId);
+  assert.deepEqual((await calls()).filter(call => call.method === 'closeTerminal'), [{ method: 'closeTerminal', args: { sessionId } }]);
+});
 
 async function manageAssociatedAccount({ language = 'zh-CN', accountId = 'synthetic_account_a', browserId } = {}) {
   const label = text => translate(text, language);

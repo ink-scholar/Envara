@@ -470,14 +470,21 @@ test('closing an installing session aborts its selected route and never starts a
   const metadata = f.service.metadata(session);
   assert.equal(metadata.requestId, 'request_one');
   assert.deepEqual(metadata.claudeInstall, { phase: 'downloading', receivedBytes: 1024, totalBytes: 2048, version: '2.1.300' });
+  const retry = { ...metadata.claudeInstall, phase: 'retrying', attempt: 123, retryAfterSeconds: 30 };
+  options.onProgress({ ...retry, reason: 'private-route-secret', proxyUrl: options.downloadContext.proxyUrl });
+  for (const invalid of [{ attempt: 1 }, { attempt: 2.5 }, { retryAfterSeconds: 0 }, { retryAfterSeconds: 31 }])
+    options.onProgress({ ...retry, ...invalid });
+  assert.deepEqual(f.service.metadata(session).claudeInstall, retry);
   await f.service.close({ sessionId: session.sessionId }); await refused;
+  options.onProgress({ ...retry, attempt: 124 });
   assert.equal(options.downloadContext.signal.aborted, true);
   assert.equal(f.launches.length, 0); assert.equal(f.bindings.length, 0);
   assert.equal(session.status, 'closed');
   assert(!JSON.stringify(await f.service.snapshot()).includes('private-route-secret'));
   await new Promise(resolve => setImmediate(resolve));
-  const progress = events.find(event => event.claudeInstall);
-  assert.equal(progress.requestId, 'request_one'); assert.equal(progress.profileId, 'chosen');
+  const progress = events.filter(event => event.claudeInstall);
+  assert.deepEqual(progress.map(event => event.claudeInstall), [metadata.claudeInstall, retry]);
+  assert(progress.every(event => event.requestId === 'request_one' && event.profileId === 'chosen'));
   assert(!JSON.stringify(progress).includes('private-route-secret'));
 });
 
@@ -485,7 +492,9 @@ test('shutdown and owned core failure abort a pending installation before waitin
   for (const reason of ['shutdown', 'core']) {
     const entered = deferred(); let signal;
     const f = await fixture(t, { claudeInstaller: async options => {
-      signal = options.downloadContext.signal; entered.resolve();
+      signal = options.downloadContext.signal;
+      options.onProgress({ phase: 'retrying', attempt: 2, retryAfterSeconds: 2 });
+      entered.resolve();
       await new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('Download cancelled.'), { code: 'CLAUDE_CODE_DOWNLOAD_CANCELLED' })), { once: true }));
     } });
     f.service.resolveContext = async () => managedContext(f.context);

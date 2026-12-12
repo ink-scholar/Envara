@@ -815,8 +815,15 @@ export class TerminalService {
   }
   installProgress(session, progress) {
     if (session.status !== 'starting' || session.startCancelled || session.finished || this.closed
-      || !['metadata', 'downloading', 'verifying', 'installing'].includes(progress?.phase)) return;
+      || !['metadata', 'downloading', 'retrying', 'verifying', 'installing'].includes(progress?.phase)) return;
     const safe = { phase: progress.phase };
+    if (progress.phase === 'retrying') {
+      const { attempt, retryAfterSeconds } = progress;
+      if (!Number.isSafeInteger(attempt) || attempt < 2
+        || !Number.isSafeInteger(retryAfterSeconds) || retryAfterSeconds < 1 || retryAfterSeconds > 30) return;
+      safe.attempt = attempt;
+      safe.retryAfterSeconds = retryAfterSeconds;
+    }
     for (const key of ['receivedBytes', 'totalBytes']) if (Number.isSafeInteger(progress[key]) && progress[key] >= 0) safe[key] = progress[key];
     if (typeof progress.version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(progress.version) && progress.version.length <= 80) safe.version = progress.version;
     session.claudeInstall = safe;

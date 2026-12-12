@@ -77,6 +77,20 @@ test('installer progress follows ordered events and cannot regress to a stale sn
   assert.equal(store.getSession('install').status, 'running');
 });
 
+test('Claude retry progress keeps the current offset and localizes the next attempt, including metadata retries', () => {
+  const retry = { phase: 'retrying', attempt: 12, retryAfterSeconds: 30 };
+  assert.equal(claudeInstallPresentation(retry).percent, null);
+  const progress = claudeInstallPresentation({ ...retry, receivedBytes: 23, totalBytes: 100 });
+  assert.equal(progress.percent, 23);
+  for (const [language, catalog] of Object.entries(translationCatalog)) {
+    assert.ok(catalog[progress.label], language);
+    const label = translate(progress.label, language, progress.vars);
+    assert.match(label, /12/);
+    assert.match(label, /30/);
+    assert.doesNotMatch(label, /[{}]/);
+  }
+});
+
 test('Claude cleanup failures have fixed actionable copy in all nine interface languages', () => {
   const installation = 'Claude 安装临时文件清理未完成，请重试关闭会话。';
   assert.equal(claudeErrorMessage('CLAUDE_CODE_INSTALLATION_CLEANUP_FAILED'), installation);
